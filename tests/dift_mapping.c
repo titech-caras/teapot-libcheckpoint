@@ -41,5 +41,19 @@ int main(void) {
                              PROT_READ | PROT_WRITE);
     assert(page[0] == 0xa5);
     assert(munmap(page, size) == 0);
+    #if defined(__aarch64__) && defined(TEAPOT_AARCH64_MTE_TAG_STORAGE) && DIFT_XOR_MASK == 0x400000000000ULL
+    /* Native libc heap observed on Orion when the loader runs the MTE binary.
+     * Both this heap and the high mmap/stack window need disjoint DIFT pages.
+     * No application dereference is needed to exercise its metadata mapping. */
+    map_dift_pages();
+    const uintptr_t addresses[] = {0xaaaac27928b0ULL, 0xffff80001000ULL};
+    for (size_t i = 0; i < sizeof(addresses) / sizeof(addresses[0]); ++i) {
+        dift_set_mem_tags((void *)addresses[i], 7, 8);
+        volatile dift_tag_t *tags = DIFT_MEM_ADDR(addresses[i]);
+        assert(tags[0] == 7 && tags[7] == 7);
+        dift_set_mem_tags((void *)addresses[i], 0, 8);
+        assert(tags[0] == 0 && tags[7] == 0);
+    }
+    #endif
     return 0;
 }
