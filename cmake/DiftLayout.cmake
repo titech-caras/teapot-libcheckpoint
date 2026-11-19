@@ -8,10 +8,10 @@ function(teapot_dift_layout name)
     cmake_parse_arguments(LAYOUT "" "${one_value_args}" "${multi_value_args}" ${ARGN})
 
     # Without the ASan allocator, native libc brk uses the middle VMA48 window.
-    # Reserve its disjoint XOR shadow only for the MTE runtime. Keep every
-    # shadow-mode profile and its generated compile definitions unchanged.
+    # Stop at the XOR shadow of the top 64 GiB application window.
+    # Only the MTE runtime needs this middle application range.
     if(name STREQUAL "aarch64-vma48" AND TEAPOT_AARCH64_TAG_STORAGE STREQUAL "mte")
-        list(APPEND LAYOUT_APP_RANGES 0x800000000000:0xbfff00000000)
+        list(APPEND LAYOUT_APP_RANGES 0x800000000000:0xbff000000000)
     endif()
 
     if(NOT LAYOUT_ARCH)
