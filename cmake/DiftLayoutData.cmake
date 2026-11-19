@@ -58,9 +58,9 @@ teapot_dift_layout(aarch64-vma48
     ASAN_SHADOW_OFFSET 0x1000000000
     APP_RANGES
         0x0:0x400000000000
-        # Native ASan secondary allocations can sit below the top 256 MiB.
-        # Keep the same 4 GiB high-mapping headroom as the VMA39 profile.
-        0xffff00000000:0x1000000000000)
+        # Native ASan secondary allocations can extend below the top 4 GiB.
+        # Cover the top 64 GiB for them and other top-down mappings.
+        0xfff000000000:0x1000000000000)
 
 teapot_dift_layout(riscv64-sv39
     ARCH riscv64
