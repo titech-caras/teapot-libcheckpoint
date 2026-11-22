@@ -19,6 +19,26 @@ include(cmake/DiftWrappers.cmake)
 include(cmake/DfsanWrappers.cmake)
 
 if(BUILD_TESTING)
+    add_executable(checkpoint_early_stack_mapping_test tests/early_stack_mapping.c)
+    target_include_directories(checkpoint_early_stack_mapping_test PRIVATE include)
+    target_compile_options(checkpoint_early_stack_mapping_test PRIVATE -UNDEBUG)
+    target_link_options(checkpoint_early_stack_mapping_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=fopen)
+    add_test(NAME checkpoint_early_stack_mapping COMMAND checkpoint_early_stack_mapping_test)
+    if(CHECKPOINT_ARCH_NAME STREQUAL "aarch64" AND TEAPOT_AARCH64_TAG_STORAGE STREQUAL "shadow")
+        add_executable(checkpoint_early_export_test tests/asan_export_callback.c
+            tests/asan_export_callback.S tests/contract_module_record.c)
+        teapot_configure_checkpoint_target(checkpoint_early_export_test)
+        target_link_libraries(checkpoint_early_export_test PRIVATE checkpoint m)
+        target_compile_options(checkpoint_early_export_test PRIVATE -fno-pie)
+        target_link_options(checkpoint_early_export_test PRIVATE -no-pie -fsanitize=address
+            "-Wl,-T,${CMAKE_CURRENT_SOURCE_DIR}/tests/early_runtime.ld"
+            -Wl,--export-dynamic-symbol=pthread_key_create
+            -Wl,--export-dynamic-symbol=pthread_setspecific
+            -Wl,--export-dynamic-symbol=pthread_getspecific)
+        add_test(NAME checkpoint_early_export COMMAND checkpoint_early_export_test)
+        set_tests_properties(checkpoint_early_export PROPERTIES TIMEOUT 30
+            ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:verify_asan_link_order=false")
+    endif()
     add_executable(checkpoint_signal_deferral_test
         tests/signal_deferral.c tests/signal_deferral_boundaries.S tests/signal_resume_registers.S tests/checkpoint_entry.S tests/contract_module_record.c
         ${CHECKPOINT_RUNTIME_SOURCES})
