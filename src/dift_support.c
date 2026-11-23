@@ -181,22 +181,59 @@ static void map_dift_shadow_for_app_range(uintptr_t app_start, uintptr_t app_end
     }
 }
 
-void map_dift_pages() {
+static const struct mapped_range dift_app_ranges[] = {
 #ifdef DIFT_APP_RANGE0_START
-    map_dift_shadow_for_app_range(DIFT_APP_RANGE0_START, DIFT_APP_RANGE0_END);
+    {DIFT_APP_RANGE0_START, DIFT_APP_RANGE0_END},
 #endif
 #ifdef DIFT_APP_RANGE1_START
-    map_dift_shadow_for_app_range(DIFT_APP_RANGE1_START, DIFT_APP_RANGE1_END);
+    {DIFT_APP_RANGE1_START, DIFT_APP_RANGE1_END},
 #endif
 #ifdef DIFT_APP_RANGE2_START
-    map_dift_shadow_for_app_range(DIFT_APP_RANGE2_START, DIFT_APP_RANGE2_END);
+    {DIFT_APP_RANGE2_START, DIFT_APP_RANGE2_END},
 #endif
 #ifdef DIFT_APP_RANGE3_START
-    map_dift_shadow_for_app_range(DIFT_APP_RANGE3_START, DIFT_APP_RANGE3_END);
+    {DIFT_APP_RANGE3_START, DIFT_APP_RANGE3_END},
 #endif
 #ifdef DIFT_APP_RANGE4_START
-    map_dift_shadow_for_app_range(DIFT_APP_RANGE4_START, DIFT_APP_RANGE4_END);
+    {DIFT_APP_RANGE4_START, DIFT_APP_RANGE4_END},
 #endif
+    {0, 0},  /* keeps the array nonempty; maps and overlaps nothing */
+};
+
+/*
+ * A gap between two runtime tag ranges that holds no application range has no
+ * tags, yet the kernel hands it out once the application window above it is
+ * full. On riscv64-sv39 the gap [0x2effffa000, 0x2fffffa000), partner of
+ * ASan's shadow gap, lies right below the tags of the top 4 GiB window, which
+ * ASan's 1 MiB-aligned regions fill at half density: 734.vpr_r's heap reached
+ * the gap and its first tag copy there faulted. Make such gaps inaccessible,
+ * so mmap continues into the tagged application range below. A gap the
+ * process already uses is left as it is.
+ */
+static void reserve_untagged_gaps(void) {
+    for (size_t i = 0; i < runtime_mapped_range_count; i++) {
+        uintptr_t start = runtime_mapped_ranges[i].end, end = UINTPTR_MAX;
+        for (size_t j = 0; j < runtime_mapped_range_count; j++)
+            if (runtime_mapped_ranges[j].start >= start && runtime_mapped_ranges[j].start < end)
+                end = runtime_mapped_ranges[j].start;
+        bool app = false;
+        for (size_t j = 0; j < sizeof(dift_app_ranges) / sizeof(dift_app_ranges[0]); j++)
+            app |= dift_app_ranges[j].start < end && start < dift_app_ranges[j].end;
+        if (end == UINTPTR_MAX || start >= end || app)
+            continue;
+        void *addr = mmap((void *)start, end - start, PROT_NONE,
+                          MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED_NOREPLACE | MAP_NORESERVE, -1, 0);
+        if (addr == (void *)start)
+            teapot_shadow_register_owned(start, end, 0);
+        else if (addr != MAP_FAILED)
+            munmap(addr, end - start);
+    }
+}
+
+void map_dift_pages() {
+    for (size_t i = 0; i < sizeof(dift_app_ranges) / sizeof(dift_app_ranges[0]); i++)
+        map_dift_shadow_for_app_range(dift_app_ranges[i].start, dift_app_ranges[i].end);
+    reserve_untagged_gaps();
     __atomic_store_n(&teapot_shadow_mapping_ready, TEAPOT_SHADOW_MAPPING_ENFORCEMENT, __ATOMIC_RELEASE);
 }
 
