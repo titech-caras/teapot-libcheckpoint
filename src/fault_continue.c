@@ -380,12 +380,21 @@ static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *si
 }
 
 /* A generated instruction completes alone: its destination reads 0 (on x64
- * only the bytes a byte or word load writes), or its write is dropped. */
+ * only the bytes a byte or word load writes), its write is dropped, or (the
+ * MTE check's ldg) the loaded tag equals the pointer's, so the check passes. */
 static bool fc_apply_gen(const struct teapot_fc_gen *gen, ucontext_t *uc) {
     const unsigned action = gen->flags & 0xff, dest = (gen->flags >> 8) & 0xff;
     const unsigned width = (gen->flags >> 16) & 0xff;
     if (action == TEAPOT_FC_GEN_SKIP)
         return true;
+    if (action == TEAPOT_FC_GEN_TAG) {
+        uintptr_t *reg = fc_gpr(uc, dest), *source = fc_gpr(uc, gen->flags >> 24);
+        const uintptr_t tag = (uintptr_t)0xf << 56;
+        if (reg == NULL || source == NULL)
+            return false;
+        *reg = (*reg & ~tag) | (*source & tag);
+        return true;
+    }
     if (action != TEAPOT_FC_GEN_ZERO)
         return false;
     uintptr_t *reg = fc_gpr(uc, dest);

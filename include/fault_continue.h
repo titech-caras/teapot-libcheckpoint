@@ -43,9 +43,11 @@
 #define TEAPOT_FC_INDEX_NONE 0xff
 #define TEAPOT_FC_DEST_VECTOR 0x80
 
-/* gen.flags: action (bits 0-7), destination DIFT id (8-15), width (16-23). */
+/* gen.flags: action (bits 0-7), destination DIFT id (8-15), width (16-23),
+ * source DIFT id (24-31, TEAPOT_FC_GEN_TAG only). */
 #define TEAPOT_FC_GEN_ZERO 1 /* a load into one register: it reads 0 */
 #define TEAPOT_FC_GEN_SKIP 2 /* a write, or a load that 0 leaves unchanged */
+#define TEAPOT_FC_GEN_TAG 3  /* AArch64 ldg: the destination takes the source's tag bits 59:56 */
 
 #ifndef __ASSEMBLER__
 #include <stdbool.h>
