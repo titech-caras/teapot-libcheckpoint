@@ -242,10 +242,32 @@ if(BUILD_TESTING)
     teapot_add_contract_test(default_on_hashed "nested policy mismatch"
         DEFINITIONS ENABLE_NESTED_SPECULATION ENABLE_HASHED_NESTED
         SOURCES src/nested_policy.c)
+    set(hashed_record_defs ENABLE_NESTED_SPECULATION ENABLE_HASHED_NESTED
+        TEST_CONTRACT_REQUIRED=LIBCHECKPOINT_CAPABILITY_HASHED_NESTED)
     teapot_add_contract_test(hashed_accepted "contract accepted" ACCEPTED
-        DEFINITIONS ENABLE_NESTED_SPECULATION ENABLE_HASHED_NESTED
-            TEST_CONTRACT_REQUIRED=LIBCHECKPOINT_CAPABILITY_HASHED_NESTED
+        DEFINITIONS ${hashed_record_defs}
         SOURCES src/nested_policy.c)
+    teapot_add_contract_test(density_zero "contract accepted" ACCEPTED
+        DEFINITIONS ${hashed_record_defs} TEST_SECOND_DENSITY=0
+        SOURCES src/nested_policy.c tests/contract_second_density.c)
+    teapot_add_contract_test(density_legacy_first "modules disagree on nested density"
+        DEFINITIONS ${hashed_record_defs} TEST_SECOND_DENSITY=1
+        SOURCES src/nested_policy.c tests/contract_second_density.c)
+    teapot_add_contract_test(density_legacy_last "modules disagree on nested density"
+        DEFINITIONS ${hashed_record_defs} TEST_CONTRACT_DENSITY=2
+        SOURCES src/nested_policy.c tests/contract_second_density.c)
+    teapot_add_contract_test(density_both_extended "modules disagree on nested density"
+        DEFINITIONS ${hashed_record_defs} TEST_CONTRACT_DENSITY=1 TEST_SECOND_DENSITY=3
+        SOURCES src/nested_policy.c tests/contract_second_density.c)
+    teapot_add_contract_test(density_unsupported "exceeds this archive's maximum"
+        DEFINITIONS ${hashed_record_defs} TEST_CONTRACT_DENSITY=3 TEST_SECOND_DENSITY=3
+        SOURCES src/nested_policy.c tests/contract_second_density.c)
+    teapot_add_contract_test(density_range "outside the contract range"
+        DEFINITIONS ${hashed_record_defs} TEST_CONTRACT_DENSITY=4 SOURCES src/nested_policy.c)
+    teapot_add_contract_test(density_truncated "truncated module contract record"
+        DEFINITIONS ${hashed_record_defs} TEST_CONTRACT_HEADER_SIZE=56 SOURCES src/nested_policy.c)
+    teapot_add_contract_test(density_without_nesting "requires hashed nested speculation"
+        DEFINITIONS TEST_CONTRACT_DENSITY=0)
     teapot_add_contract_test(missing "carries no Teapot contract record" NO_RECORD)
     teapot_add_contract_test(fingerprint "a runtime with another ABI"
         DEFINITIONS TEST_CONTRACT_FINGERPRINT=1)

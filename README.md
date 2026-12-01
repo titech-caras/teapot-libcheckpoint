@@ -3,7 +3,7 @@
 This repository contains the Teapot runtime library.  It builds x86-64,
 AArch64, and RV64 variants.
 
-`TEAPOT_BUILD_NESTED_RUNTIME=ON` also builds `checkpoint_nested_hashed` for Teapot's `--enable-nested-speculation`. Use its matching contract JSON. The runtime hashes the bytes of the file named by `argv[1]` through a separate raw-syscall open. Set `TEAPOT_NESTED_SEED=<hex u64>` to supply the seed directly. `VERBOSE` statistics print the seed.
+`TEAPOT_BUILD_NESTED_RUNTIME=ON` also builds `checkpoint_nested_hashed` for Teapot's `--enable-nested-speculation`. Use its matching contract JSON. The runtime hashes the bytes of the file named by `argv[1]` through a separate raw-syscall open. Set `TEAPOT_NESTED_SEED=<hex u64>` to supply the seed directly. All modules must agree on the nested density. The original module header represents density zero, the schedule this archive implements. `VERBOSE` statistics print the seed and density.
 
 Hashed-mode automatic seeding reads only regular files; non-regular inputs use the no-input seed, so use `TEAPOT_NESTED_SEED` for streams.
 A speculative application store that aliases the hashed site records can corrupt or rewind their tree/generation state; this inherited runtime-state aliasing limitation is accepted.

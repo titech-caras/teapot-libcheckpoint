@@ -402,6 +402,10 @@ static void initialize_shadow_stack_state() {
 /* Module records of the rewritten code: one per instrumented module. */
 extern const char __start_teapot_contract[] __attribute__((weak));
 extern const char __stop_teapot_contract[] __attribute__((weak));
+#ifdef ENABLE_HASHED_NESTED
+static uint64_t active_nested_density LIBCHECKPOINT_PROTECTED_SECTION;
+LIBCHECKPOINT_ASSERT_PROTECTED(active_nested_density);
+#endif
 
 static const char *const contract_capability_names[] = {
     "nested", "aarch64_bti_pac", "dift_runtime", "x64_vector_full", "coverage",
@@ -432,6 +436,7 @@ static void check_runtime_contract_with_environment(char *const *environment) {
     const struct libcheckpoint_contract_record *runtime = &libcheckpoint_runtime_contract;
     const char *cursor = __start_teapot_contract, *end = __stop_teapot_contract;
     size_t modules = 0;
+    uint64_t first_density = 0;
 
     if (cursor == NULL || end == NULL || cursor >= end) {
         fputs("libcheckpoint: this program carries no Teapot contract record, so nothing shows that "
@@ -451,9 +456,10 @@ static void check_runtime_contract_with_environment(char *const *environment) {
         }
         if (remaining < sizeof(*record))
             reject_contract("truncated module contract record", remaining, sizeof(*record));
+        int extended = record->header_size == sizeof(struct libcheckpoint_density_record);
         if (record->magic != LIBCHECKPOINT_CONTRACT_MAGIC ||
             record->kind != LIBCHECKPOINT_CONTRACT_KIND_MODULE ||
-            record->header_size != LIBCHECKPOINT_CONTRACT_HEADER_SIZE)
+            (record->header_size != sizeof(*record) && !extended))
             reject_contract("malformed module contract record", record->magic, LIBCHECKPOINT_CONTRACT_MAGIC);
         size = ((size_t)record->header_size + record->json_size + 7) & ~(size_t)7;
         if (size > remaining)
@@ -478,11 +484,33 @@ static void check_runtime_contract_with_environment(char *const *environment) {
             fputs(".\nLink the archive built with them (for nested speculation, checkpoint_nested).\n", stderr);
             abort();
         }
+        uint64_t density = 0;
+        if (extended) {
+            if (!(record->capabilities & LIBCHECKPOINT_CAPABILITY_HASHED_NESTED))
+                reject_contract("a density record requires hashed nested speculation", record->capabilities,
+                                LIBCHECKPOINT_CAPABILITY_HASHED_NESTED);
+            memcpy(&density, cursor + sizeof(*record), sizeof(density));
+            if (density > 3)
+                reject_contract("nested density outside the contract range", density, 3);
+        }
+        if (modules == 0) {
+            first_density = density;
+        } else if (density != first_density) {
+            fprintf(stderr, "libcheckpoint: modules disagree on nested density (%" PRIu64 " and %" PRIu64 ").\n",
+                    first_density, density);
+            abort();
+        }
         cursor += size;
         modules++;
     }
     if (modules == 0)
         reject_contract("no module contract record in the record section", 0, runtime->fingerprint);
+    if (first_density > LIBCHECKPOINT_NESTED_DENSITY_MAX)
+        reject_contract("nested density exceeds this archive's maximum", first_density,
+                        LIBCHECKPOINT_NESTED_DENSITY_MAX);
+#ifdef ENABLE_HASHED_NESTED
+    active_nested_density = first_density;
+#endif
     /* Only a successful complete contract walk can authorize table pointers. */
     teapot_fault_registry_initialize_environment(__start_teapot_contract, __stop_teapot_contract,environment);
 }
@@ -653,7 +681,7 @@ LIBCHECKPOINT_PRESERVE_MOST void libcheckpoint_disable() {
     libcheckpoint_enabled = false;
 
 #ifdef VERBOSE
-    print_statistics(); TEAPOT_NESTED_PRINT_SEED();
+    print_statistics(); TEAPOT_NESTED_PRINT_SEED(active_nested_density);
 #endif
 }
 

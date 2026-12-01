@@ -50,6 +50,8 @@
 #define LIBCHECKPOINT_CONTRACT_KIND_RUNTIME 1
 #define LIBCHECKPOINT_CONTRACT_KIND_MODULE 2
 #define LIBCHECKPOINT_CONTRACT_HEADER_SIZE 48
+/* Largest schedule density implemented by this archive. */
+#define LIBCHECKPOINT_NESTED_DENSITY_MAX 0
 
 /* A runtime record lists what its archive provides; a module record lists
  * what the rewritten module requires. */
@@ -169,8 +171,17 @@ struct libcheckpoint_contract_record {
     const struct teapot_fault_site_table *fault_sites;
 };
 
+/* Only a hashed nested module may append this word to the fixed header.
+ * A 48-byte header represents zero. Older runtimes reject extended headers. */
+struct libcheckpoint_density_record {
+    struct libcheckpoint_contract_record base;
+    uint64_t nested_density;
+};
+
 _Static_assert(sizeof(struct libcheckpoint_contract_record) == LIBCHECKPOINT_CONTRACT_HEADER_SIZE,
                "contract record header size mismatch");
+_Static_assert(sizeof(struct libcheckpoint_density_record) == LIBCHECKPOINT_CONTRACT_HEADER_SIZE + 8,
+               "extended module header size mismatch");
 _Static_assert(sizeof(void *) == 8, "contract records assume 64-bit pointers");
 
 /* The label on this archive's own record, beside its fingerprinted anchor. */

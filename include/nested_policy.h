@@ -26,11 +26,12 @@ void teapot_nested_seed_init(int argc, char **argv);
                         (record)->capabilities, (runtime)->capabilities); \
 } while (0)
 #define TEAPOT_NESTED_SEED_INIT(argc, argv) teapot_nested_seed_init(argc, argv)
-#define TEAPOT_NESTED_PRINT_SEED() \
-    fprintf(stderr, "[teapot] Nested seed: %016" PRIx64 "\n", teapot_nested_seed_word)
+#define TEAPOT_NESTED_PRINT_SEED(density) \
+    fprintf(stderr, "[teapot] Nested seed: %016" PRIx64 "\n[teapot] Nested density: %" PRIu64 "\n", \
+            teapot_nested_seed_word, (density))
 #else
 #define TEAPOT_NESTED_CAPABILITY_NAME
 #define TEAPOT_NESTED_POLICY_CHECK(record, runtime)
 #define TEAPOT_NESTED_SEED_INIT(argc, argv)
-#define TEAPOT_NESTED_PRINT_SEED()
+#define TEAPOT_NESTED_PRINT_SEED(density)
 #endif

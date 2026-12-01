@@ -36,11 +36,19 @@ static const char wrong_anchor[8];
 #define TEST_CONTRACT_JSON_SIZE 0
 #endif
 
+#ifndef TEST_CONTRACT_HEADER_SIZE
+#ifdef TEST_CONTRACT_DENSITY
+#define TEST_CONTRACT_HEADER_SIZE sizeof(struct libcheckpoint_density_record)
+#else
+#define TEST_CONTRACT_HEADER_SIZE LIBCHECKPOINT_CONTRACT_HEADER_SIZE
+#endif
+#endif
+
 #define TEST_CONTRACT_RECORD {                          \
     .magic = TEST_CONTRACT_MAGIC,                       \
     .version = TEST_CONTRACT_VERSION,                   \
     .kind = LIBCHECKPOINT_CONTRACT_KIND_MODULE,         \
-    .header_size = LIBCHECKPOINT_CONTRACT_HEADER_SIZE,  \
+    .header_size = TEST_CONTRACT_HEADER_SIZE,           \
     .json_size = TEST_CONTRACT_JSON_SIZE,               \
     .fingerprint = TEST_CONTRACT_FINGERPRINT,           \
     .capabilities = TEST_CONTRACT_REQUIRED,             \
@@ -58,6 +66,11 @@ struct __attribute__((packed)) test_record_with_json {
 __attribute__((used, section("teapot_contract"), aligned(8)))
 static const struct test_record_with_json test_module_contract = {
     .record = TEST_CONTRACT_RECORD, .json = "{",
+};
+#elif defined(TEST_CONTRACT_DENSITY)
+__attribute__((used, section("teapot_contract"), aligned(8)))
+static const struct libcheckpoint_density_record test_module_contract = {
+    .base = TEST_CONTRACT_RECORD, .nested_density = TEST_CONTRACT_DENSITY,
 };
 #else
 __attribute__((used, section("teapot_contract"), aligned(8)))
