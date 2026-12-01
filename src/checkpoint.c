@@ -1,6 +1,7 @@
 #include "checkpoint.h"
 #include "report_internal.h"
 #include "fault_sites.h"
+#include "fault_continue.h"
 #include "runtime_contract.h"
 #include "signal_handler.h"
 #include "dift_support.h"
@@ -406,7 +407,7 @@ extern const char __stop_teapot_contract[] __attribute__((weak));
 static const char *const contract_capability_names[] = {
     "nested", "aarch64_bti_pac", "dift_runtime", "x64_vector_full", "coverage",
     "riscv64_float_state", "x64_vector_sse", "x64_vector_avx", "fault_training", "fault_publishing",
-    "shadow_mapping_enforcement", TEAPOT_NESTED_CAPABILITY_NAME
+    "shadow_mapping_enforcement", "hashed_nested", "fault_continue", "transient_store_guard"
 };
 _Static_assert((1u << (sizeof(contract_capability_names) / sizeof(*contract_capability_names))) - 1 ==
                LIBCHECKPOINT_CAPABILITIES_KNOWN, "name every contract capability");
@@ -449,6 +450,16 @@ static void check_runtime_contract_with_environment(char *const *environment) {
             cursor += sizeof(uint64_t);
             continue;
         }
+        if (record->magic == TEAPOT_FC_MAGIC) {
+            /* A fault-continue record shares the kept section with the module
+             * record; it carries no JSON. */
+            const struct teapot_fc_record *fc = (const void *)cursor;
+            if (remaining < sizeof(*fc) || fc->version != TEAPOT_FC_VERSION ||
+                fc->kind != TEAPOT_FC_RECORD_KIND || fc->header_size != sizeof(*fc))
+                reject_contract("malformed fault-continue record", fc->magic, TEAPOT_FC_MAGIC);
+            cursor += sizeof(*fc);
+            continue;
+        }
         if (remaining < sizeof(*record))
             reject_contract("truncated module contract record", remaining, sizeof(*record));
         if (record->magic != LIBCHECKPOINT_CONTRACT_MAGIC ||
@@ -485,6 +496,11 @@ static void check_runtime_contract_with_environment(char *const *environment) {
         reject_contract("no module contract record in the record section", 0, runtime->fingerprint);
     /* Only a successful complete contract walk can authorize table pointers. */
     teapot_fault_registry_initialize_environment(__start_teapot_contract, __stop_teapot_contract,environment);
+#ifdef ENABLE_FAULT_CONTINUE
+    if ((runtime->capabilities & LIBCHECKPOINT_CAPABILITY_FAULT_CONTINUE) &&
+        !teapot_fc_registry_initialize(__start_teapot_contract, __stop_teapot_contract))
+        reject_contract("malformed fault-continue table", 0, 0);
+#endif
 }
 
 void libcheckpoint_check_runtime_contract(void) {

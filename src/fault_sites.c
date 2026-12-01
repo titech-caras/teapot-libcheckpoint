@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "fault_sites.h"
+#include "fault_continue.h"
 #include "runtime_contract.h"
 #include "config.h"
 
@@ -718,6 +719,7 @@ void teapot_fault_registry_initialize_environment(const void *begin, const void 
     for (const char *p = begin; p < (const char *)end;) {
         if (*(const uint64_t *)p == 0) { p += 8; continue; }
         const struct libcheckpoint_contract_record *r = (const void *)p;
+        if (r->magic == TEAPOT_FC_MAGIC) { p += sizeof(struct teapot_fc_record); continue; }
         bool required = (r->capabilities & LIBCHECKPOINT_CAPABILITY_FAULT_TRAINING) != 0;
         if (required != (r->fault_sites != NULL)) reject_sites("table/capability disagreement");
         if ((r->capabilities & LIBCHECKPOINT_CAPABILITY_FAULT_PUBLISHING) && !required)
@@ -751,6 +753,7 @@ void teapot_fault_registry_initialize_environment(const void *begin, const void 
     for (const char *p = begin; p < (const char *)end;) {
         if (*(const uint64_t *)p == 0) { p += 8; continue; }
         const struct libcheckpoint_contract_record *r = (const void *)p;
+        if (r->magic == TEAPOT_FC_MAGIC) { p += sizeof(struct teapot_fc_record); continue; }
         const struct teapot_fault_site_table *t = r->fault_sites;
         p += (r->header_size + (size_t)r->json_size + 7) & ~(size_t)7;
         if (!t) continue;

@@ -23,6 +23,15 @@ if(TEAPOT_ENABLE_FAULT_PUBLISHING)
     endif()
     list(APPEND TEAPOT_ARCH_RUNTIME_DEFS ENABLE_FAULT_PUBLISHING)
 endif()
+if(TEAPOT_ENABLE_FAULT_CONTINUE)
+    if(NOT CHECKPOINT_ARCH_NAME MATCHES "^(x64|aarch64|riscv64)$")
+        message(FATAL_ERROR "Fault-continue requires a supported 64-bit ISA")
+    endif()
+    list(APPEND TEAPOT_ARCH_RUNTIME_DEFS ENABLE_FAULT_CONTINUE)
+endif()
+if(TEAPOT_ENABLE_TRANSIENT_STORE_GUARD)
+    list(APPEND TEAPOT_ARCH_RUNTIME_DEFS ENABLE_TRANSIENT_STORE_GUARD)
+endif()
 if(TEAPOT_EXPERIMENTAL_AARCH64_BTI)
     if(NOT CHECKPOINT_ARCH_NAME STREQUAL "aarch64")
         message(FATAL_ERROR "The BTI experiment requires AArch64")
@@ -61,6 +70,7 @@ set(CHECKPOINT_RUNTIME_SOURCES
     ${CHECKPOINT_ASM_SOURCE}
     src/signal_handler.c
     src/fault_sites.c
+    src/fault_continue.c
     src/fault_x64.c
     src/dift_support.c
     src/shadow_mapping.c

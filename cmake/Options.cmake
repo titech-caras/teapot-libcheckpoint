@@ -15,6 +15,8 @@ endif()
 option(TEAPOT_ENABLE_COVERAGE "Enable honggfuzz coverage callbacks" ${_coverage_default})
 option(TEAPOT_ENABLE_FAULT_TRAINING "Enable training-only adaptive fault metadata (no text patching)" OFF)
 option(TEAPOT_ENABLE_FAULT_PUBLISHING "Enable validated ISA-specific adaptive fault prechecks (single-threaded only)" OFF)
+option(TEAPOT_ENABLE_FAULT_CONTINUE "Continue past faulting transient loads/stores from rewrite-time site tables" OFF)
+option(TEAPOT_ENABLE_TRANSIENT_STORE_GUARD "Guard transient stores against the runtime metadata interval" OFF)
 set(TEAPOT_X64_VECTOR_STATE "auto" CACHE STRING "Checkpoint vector state: auto, xmm0-7, sse, avx, full")
 set_property(CACHE TEAPOT_X64_VECTOR_STATE PROPERTY STRINGS auto xmm0-7 sse avx full)
 # The index is TEAPOT_X64_VECTOR_MODE: 0 keeps each checkpoint site's choice,

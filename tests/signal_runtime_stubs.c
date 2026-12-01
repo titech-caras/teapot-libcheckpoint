@@ -10,6 +10,14 @@ LIBCHECKPOINT_ASSERT_PROTECTED(dift_reg_tags);
 LIBCHECKPOINT_ASSERT_PROTECTED(dift_reg_queued_tags);
 LIBCHECKPOINT_ASSERT_PROTECTED(dift_reg_queue_pending);
 #endif
+#ifdef ENABLE_FAULT_CONTINUE
+#include "fault_continue.h"
+/* No fault-continue table is registered in these fixtures. */
+bool teapot_fc_try(int sig, siginfo_t *info, void *ucontext) {
+    (void)sig; (void)info; (void)ucontext;
+    return false;
+}
+#endif
 void restore_checkpoint_registers(void) { __builtin_trap(); }
 void teapot_signal_resume(void) { __builtin_trap(); }
 __asm__(".pushsection teapot_checkpoint,\"ax\"\n.popsection\n"

@@ -1,0 +1,445 @@
+/* Fault-continue: complete a faulting transient load with 0 and resume, or
+ * drop a faulting transient store, as the comparison model's "mode 1" does.
+ * Everything outside a table site keeps the existing rollback. */
+#define _GNU_SOURCE
+#include "fault_continue.h"
+
+#include "checkpoint.h"
+#include "runtime_contract.h"
+#include "shadow_mapping.h"
+
+extern memory_history_t *memory_history_top;
+
+#include <stddef.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <ucontext.h>
+
+#if defined(__aarch64__)
+#include <asm/sigcontext.h>
+#endif
+
+#ifndef LIBCHECKPOINT_PROTECTED_SECTION
+#define LIBCHECKPOINT_PROTECTED_SECTION
+#endif
+#ifndef LIBCHECKPOINT_ASSERT_PROTECTED
+#define LIBCHECKPOINT_ASSERT_PROTECTED(object)
+#endif
+
+#define FC_MODULE_LIMIT 256
+#define FC_TABLE_FLAG_SECRET_INDIRECT 0x1
+
+struct fc_module {
+    const struct teapot_fc_table *table;
+    uintptr_t base;
+    uint32_t flags;
+};
+
+static struct fc_module fc_modules[FC_MODULE_LIMIT] LIBCHECKPOINT_PROTECTED_SECTION;
+static size_t fc_module_count LIBCHECKPOINT_PROTECTED_SECTION;
+/* A dropped store's DIFT replay still writes the store's label through the
+ * store's captured address.  Pointing that capture at this dummy (XOR-ed, so
+ * that its shadow is the dummy) drops the label with the value, as the card
+ * does.  The replay logs and the rollback restores its write as usual. */
+static uint8_t fc_dummy_shadow[128] LIBCHECKPOINT_PROTECTED_SECTION_ALIGNED(128);
+LIBCHECKPOINT_ASSERT_PROTECTED(fc_dummy_shadow);
+/* A continued load's replay reads its memory label through the load's
+ * captured address; pointed here, it reads 0 (the rule: the ordinary load
+ * label with memory label 0), and an unmapped or non-canonical shadow of the
+ * faulting address is never read.  Nothing writes it. */
+static const uint8_t fc_zero_shadow[128] __attribute__((aligned(128)));
+
+/* Point the replay's capture of this site's address at a dummy label area. */
+static void fc_redirect_slot(const struct teapot_fc_site *site, const void *dummy) {
+    if (site->slot && site->slot <= SCRATCHPAD_SIZE - sizeof(uintptr_t))
+        *(uintptr_t *)(scratchpad + site->slot) = (uintptr_t)dummy ^ (uintptr_t)DIFT_XOR_MASK;
+}
+LIBCHECKPOINT_ASSERT_PROTECTED(fc_modules);
+LIBCHECKPOINT_ASSERT_PROTECTED(fc_module_count);
+
+#if defined(__x86_64__)
+static const int fc_gregs[16] = {
+    REG_RAX, REG_RBX, REG_RCX, REG_RDX, REG_RSI, REG_RDI, REG_RSP, REG_RBP,
+    REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15,
+};
+#elif defined(__aarch64__)
+static uintptr_t *fc_fpsimd_register(ucontext_t *uc, unsigned number) {
+    struct _aarch64_ctx *head = (struct _aarch64_ctx *)uc->uc_mcontext.__reserved;
+    size_t left = sizeof(uc->uc_mcontext.__reserved);
+    while (left >= sizeof(*head)) {
+        if (head->magic == FPSIMD_MAGIC && head->size >= sizeof(struct fpsimd_context))
+            return (uintptr_t *)&((struct fpsimd_context *)head)->vregs[number & 31];
+        if (head->magic == 0 || head->size < sizeof(*head) || head->size > left)
+            break;
+        left -= head->size;
+        head = (struct _aarch64_ctx *)((char *)head + head->size);
+    }
+    return NULL;
+}
+#endif
+
+/* A self-relative int32 field at table+offset resolves to base+offset+value. */
+static uintptr_t fc_at(uintptr_t base, size_t offset) {
+    const int32_t value = *(const int32_t *)(base + offset);
+    return base + offset + (intptr_t)value;
+}
+
+static size_t fc_site_offset(const struct teapot_fc_table *table, size_t index) {
+    (void)table;
+    return TEAPOT_FC_HEADER_SIZE + index * TEAPOT_FC_SITE_ENTRY_SIZE;
+}
+
+static size_t fc_gen_offset(const struct teapot_fc_table *table, size_t index) {
+    return TEAPOT_FC_HEADER_SIZE + (size_t)table->site_count * TEAPOT_FC_SITE_ENTRY_SIZE +
+           index * TEAPOT_FC_GEN_ENTRY_SIZE;
+}
+
+static bool fc_table_valid(const struct teapot_fc_table *table) {
+    if (table->magic != TEAPOT_FC_MAGIC || table->version != TEAPOT_FC_VERSION ||
+        table->header_size != TEAPOT_FC_HEADER_SIZE ||
+        table->site_entry_size != TEAPOT_FC_SITE_ENTRY_SIZE ||
+        table->gen_entry_size != TEAPOT_FC_GEN_ENTRY_SIZE)
+        return false;
+    if (table->site_count > 0x1000000u || table->gen_count > 0x4000000u)
+        return false;
+    return true;
+}
+
+bool teapot_fc_registry_initialize(const void *records_begin, const void *records_end) {
+    if (fc_module_count)
+        return true;
+    const char *p = records_begin;
+    while (p < (const char *)records_end) {
+        if (*(const uint64_t *)p == 0) {
+            p += sizeof(uint64_t);
+            continue;
+        }
+        const struct libcheckpoint_contract_record *record = (const void *)p;
+        if (record->magic == TEAPOT_FC_MAGIC) {
+            const struct teapot_fc_record *fc = (const void *)p;
+            if (fc->version != TEAPOT_FC_VERSION || fc->kind != TEAPOT_FC_RECORD_KIND)
+                return false;
+            if (fc_module_count == FC_MODULE_LIMIT)
+                return false;
+            const struct teapot_fc_table *table = (const void *)(uintptr_t)fc->table;
+            if (table == NULL || !fc_table_valid(table))
+                return false;
+            fc_modules[fc_module_count].table = table;
+            fc_modules[fc_module_count].base = (uintptr_t)table;
+            fc_modules[fc_module_count].flags = table->flags;
+            fc_module_count++;
+            p += sizeof(*fc);
+            continue;
+        }
+        if (record->header_size < sizeof(*record))
+            return false;
+        size_t size = ((size_t)record->header_size + record->json_size + 7) & ~(size_t)7;
+        if (size < sizeof(uint64_t))
+            return false;
+        p += size;
+    }
+    return true;
+}
+
+static bool fc_find_gen(uintptr_t pc, const struct teapot_fc_gen **out, struct fc_module **module) {
+    for (size_t m = 0; m < fc_module_count; m++) {
+        struct fc_module *mod = &fc_modules[m];
+        const struct teapot_fc_table *t = mod->table;
+        if (!t->gen_count)
+            continue;
+        size_t low = 0, high = t->gen_count;
+        while (low < high) {
+            size_t mid = low + (high - low) / 2;
+            if (fc_at(mod->base, fc_gen_offset(t, mid)) <= pc) low = mid + 1; else high = mid;
+        }
+        if (low) {
+            size_t index = low - 1;
+            const size_t offset = fc_gen_offset(t, index);
+            const uintptr_t begin = fc_at(mod->base, offset);
+            const uintptr_t end = fc_at(mod->base, offset + 4);
+            if (pc >= begin && pc < end) {
+                *out = (const struct teapot_fc_gen *)(mod->base + offset);
+                *module = mod;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static const struct teapot_fc_site *fc_find_site(uintptr_t pc, struct fc_module **module) {
+    for (size_t m = 0; m < fc_module_count; m++) {
+        struct fc_module *mod = &fc_modules[m];
+        const struct teapot_fc_table *t = mod->table;
+        if (!t->site_count)
+            continue;
+        size_t low = 0, high = t->site_count;
+        while (low < high) {
+            size_t mid = low + (high - low) / 2;
+            if (fc_at(mod->base, fc_site_offset(t, mid)) <= pc) low = mid + 1; else high = mid;
+        }
+        if (low) {
+            size_t index = low - 1;
+            const size_t offset = fc_site_offset(t, index);
+            const uintptr_t access = fc_at(mod->base, offset);
+            const uintptr_t after = fc_at(mod->base, offset + 4);
+            if (pc >= access && pc < after) {
+                *module = mod;
+                return (const struct teapot_fc_site *)(mod->base + offset);
+            }
+        }
+    }
+    return NULL;
+}
+
+static uintptr_t *fc_gpr(ucontext_t *uc, unsigned id) {
+#if defined(__x86_64__)
+    if (id >= 16)
+        return NULL;
+    return (uintptr_t *)&uc->uc_mcontext.gregs[fc_gregs[id]];
+#elif defined(__aarch64__)
+    if (id < 31)
+        return (uintptr_t *)&uc->uc_mcontext.regs[id];
+    if (id == 31)
+        return (uintptr_t *)&uc->uc_mcontext.sp;
+    return NULL;
+#elif defined(__riscv) && __riscv_xlen == 64
+    if (id == 0 || id > 31)
+        return NULL;
+    return (uintptr_t *)&uc->uc_mcontext.__gregs[id];
+#else
+    (void)uc; (void)id;
+    return NULL;
+#endif
+}
+
+static void fc_zero_destination(ucontext_t *uc, uint8_t dest, bool vector) {
+    if (dest == TEAPOT_FC_DEST_NONE)
+        return;
+    if (vector) {
+#if defined(__x86_64__)
+        if (uc->uc_mcontext.fpregs != NULL) {
+            const unsigned number = dest & 31;
+            if (number < 16)
+                for (unsigned word = 0; word < 4; word++)
+                    uc->uc_mcontext.fpregs->_xmm[number].element[word] = 0;
+        }
+#elif defined(__aarch64__)
+        uintptr_t *reg = fc_fpsimd_register(uc, dest);
+        if (reg != NULL)
+            for (unsigned word = 0; word < 4; word++)
+                ((uint32_t *)reg)[word] = 0;
+#else
+        (void)uc;
+#endif
+        return;
+    }
+    uintptr_t *reg = fc_gpr(uc, dest);
+    if (reg != NULL)
+        *reg = 0;
+}
+
+static unsigned fc_tag_id(uint8_t dest, bool vector) {
+    if (dest == TEAPOT_FC_DEST_NONE)
+        return DIFT_REG_TAGS_SIZE;
+#if defined(__x86_64__)
+    return vector ? 16u + (dest & 15u) : dest;
+#else
+    return vector ? DIFT_REG_TAGS_SIZE : dest;
+#endif
+}
+
+static void fc_write_tag(uint8_t dest, bool vector, dift_tag_t tag) {
+    const unsigned id = fc_tag_id(dest, vector);
+    if (id < DIFT_REG_TAGS_SIZE)
+        dift_reg_tags[id] |= tag;
+}
+
+static void fc_queue_tag(uint8_t dest, bool vector, dift_tag_t tag) {
+    const unsigned id = fc_tag_id(dest, vector);
+    if (id < DIFT_REG_TAGS_SIZE) {
+        dift_reg_queued_tags[id] |= tag;
+        dift_reg_queue_pending[0] = 1;
+    }
+}
+
+/* Only inside a registered software-DIFT shadow mapping can the replay's
+ * label write have completed.  Elsewhere it faulted and was skipped (its log
+ * entry is written first), or the address is not provably writable here: the
+ * entry is left to the rollback, which skips a faulting write-back. */
+static bool fc_dift_shadow_writable(uintptr_t address, size_t width) {
+    uint64_t count = __atomic_load_n(&teapot_shadow_registry_count, __ATOMIC_ACQUIRE);
+    if (count > TEAPOT_SHADOW_REGISTRY_CAPACITY)
+        count = TEAPOT_SHADOW_REGISTRY_CAPACITY;
+    for (uint64_t i = 0; i < count; i++) {
+        const struct teapot_shadow_range *range = &teapot_shadow_registry[i];
+        if (range->normal_rw_dift && address >= range->start && address < range->end &&
+            width <= range->end - address)
+            return true;
+    }
+    return false;
+}
+
+/* An entry of the store's own label write, made by its DIFT replay at
+ * (address ^ mask) as the replay forms it: written back now, as the rollback
+ * would.  Tag-storage (MTE) entries and anything else are left alone. */
+static bool fc_undo_label_entry(const memory_history_t *entry, uintptr_t shadow, unsigned size) {
+    const uintptr_t logged = (uintptr_t)entry->addr;
+    const unsigned width = entry->size;
+    if ((width != 1 && width != 2 && width != 4 && width != 8) ||
+        logged - shadow >= size || width > size - (logged - shadow) ||
+        !fc_dift_shadow_writable(logged, width))
+        return false;
+    if (width == 1)
+        *(volatile uint8_t *)logged = (uint8_t)entry->data;
+    else if (width == 2)
+        *(volatile uint16_t *)logged = (uint16_t)entry->data;
+    else if (width == 4)
+        *(volatile uint32_t *)logged = (uint32_t)entry->data;
+    else
+        *(volatile uint64_t *)logged = entry->data;
+    return true;
+}
+
+/* The store's own log entries are the newest ones, written just before it
+ * (old values a faulting read completed with 0 included): the write never
+ * happens, so nothing is to be restored for them.  A store that ends its
+ * block has its DIFT replay flushed before it (the replay's block contract),
+ * so its label is already written and logged among them: that write is
+ * undone too, as a dropped store writes no label (11-30 decision C; a later
+ * replay is redirected through the site's slot instead). */
+static void fc_pop_memlog(uintptr_t address, unsigned size) {
+    const uintptr_t shadow = address ^ (uintptr_t)DIFT_XOR_MASK;
+    while (memory_history_top != NULL && memory_history_top > memory_history) {
+        const memory_history_t *entry = memory_history_top - 1;
+        if ((uintptr_t)entry->addr - address >= size && !fc_undo_label_entry(entry, shadow, size))
+            return;
+        memory_history_top--;
+    }
+}
+
+/* The access's address from its registers: base + extended index * scale + displacement. */
+static uintptr_t fc_effective_address(const struct teapot_fc_site *site, ucontext_t *uc) {
+    uintptr_t address = (uintptr_t)(intptr_t)site->displacement;
+    uintptr_t *base = site->base != TEAPOT_FC_INDEX_NONE ? fc_gpr(uc, site->base) : NULL;
+    uintptr_t *index = site->index != TEAPOT_FC_INDEX_NONE ? fc_gpr(uc, site->index) : NULL;
+    if (base != NULL)
+        address += *base;
+    if (index != NULL) {
+        uintptr_t value = *index;
+        if (site->flags & TEAPOT_FC_INDEX_SXTW)
+            value = (uintptr_t)(int64_t)(int32_t)value;
+        else if (site->flags & TEAPOT_FC_INDEX_UXTW)
+            value = (uint32_t)value;
+        address += value * site->scale;
+    }
+    return address;
+}
+
+static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *site,
+                          ucontext_t *uc, uintptr_t *pc) {
+    const size_t offset = (size_t)((const char *)site - (const char *)mod->base);
+    const uintptr_t after = fc_at(mod->base, offset + 4);
+
+    if (site->kind == TEAPOT_FC_KIND_STORE || site->kind == TEAPOT_FC_KIND_RMW) {
+        fc_pop_memlog(fc_effective_address(site, uc), site->size ? site->size : 1);
+        fc_redirect_slot(site, fc_dummy_shadow);
+        *pc = after;
+        return;
+    }
+    fc_redirect_slot(site, fc_zero_shadow);
+
+    dift_tag_t label = 0;
+    if (site->flags & TEAPOT_FC_ADDR0)
+        label |= dift_reg_tags[site->addr0];
+    if (site->flags & TEAPOT_FC_ADDR1)
+        label |= dift_reg_tags[site->addr1];
+    dift_tag_t extra = 0;
+    if (site->flags & TEAPOT_FC_CHECKED) {
+        if (label & TAG_ATTACKER)
+            extra |= TAG_SECRET;
+        if ((label & TAG_ATTACKER_INDIRECT) && (mod->flags & FC_TABLE_FLAG_SECRET_INDIRECT))
+            extra |= TAG_SECRET_INDIRECT;
+    }
+    label |= extra;
+
+    fc_zero_destination(uc, site->dest0, site->flags & TEAPOT_FC_DEST0_VECTOR);
+    fc_zero_destination(uc, site->dest1, site->flags & TEAPOT_FC_DEST1_VECTOR);
+    fc_write_tag(site->dest0, site->flags & TEAPOT_FC_DEST0_VECTOR, label);
+    fc_write_tag(site->dest1, site->flags & TEAPOT_FC_DEST1_VECTOR, label);
+    if (extra)
+        fc_queue_tag(site->dest0, site->flags & TEAPOT_FC_DEST0_VECTOR, extra);
+
+    if (site->flags & TEAPOT_FC_WRITEBACK) {
+        uintptr_t *base = fc_gpr(uc, site->base);
+        if (base != NULL)
+            *base += (intptr_t)site->writeback;
+    }
+    *pc = after;
+}
+
+/* A generated instruction completes alone: its destination reads 0 (on x64
+ * only the bytes a byte or word load writes), or its write is dropped. */
+static bool fc_apply_gen(const struct teapot_fc_gen *gen, ucontext_t *uc) {
+    const unsigned action = gen->flags & 0xff, dest = (gen->flags >> 8) & 0xff;
+    const unsigned width = (gen->flags >> 16) & 0xff;
+    if (action == TEAPOT_FC_GEN_SKIP)
+        return true;
+    if (action != TEAPOT_FC_GEN_ZERO)
+        return false;
+    uintptr_t *reg = fc_gpr(uc, dest);
+    if (reg != NULL)
+        *reg = width == 1 ? *reg & ~(uintptr_t)0xff : width == 2 ? *reg & ~(uintptr_t)0xffff : 0;
+    return true;
+}
+
+static uintptr_t *fc_pc(ucontext_t *uc) {
+#if defined(__x86_64__)
+    return (uintptr_t *)&uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__aarch64__)
+    return (uintptr_t *)&uc->uc_mcontext.pc;
+#elif defined(__riscv) && __riscv_xlen == 64
+#ifndef REG_PC
+#define REG_PC 0
+#endif
+    return (uintptr_t *)&uc->uc_mcontext.__gregs[REG_PC];
+#else
+    (void)uc;
+    return NULL;
+#endif
+}
+
+static bool fc_memory_fault(int sig, const siginfo_t *info) {
+    if (info == NULL || info->si_code <= 0)
+        return false;
+    if (sig == SIGSEGV)
+        return info->si_code == SEGV_MAPERR || info->si_code == SEGV_ACCERR
+#ifdef SEGV_MTESERR
+            || info->si_code == SEGV_MTESERR
+#endif
+            ;
+    if (sig == SIGBUS)
+        return info->si_code == BUS_ADRERR || info->si_code == BUS_ADRALN || info->si_code == BUS_OBJERR;
+    return false;
+}
+
+bool teapot_fc_try(int sig, siginfo_t *info, void *context) {
+    if (!fc_module_count || !fc_memory_fault(sig, info))
+        return false;
+    ucontext_t *uc = (ucontext_t *)context;
+    uintptr_t *pc = fc_pc(uc);
+    if (pc == NULL)
+        return false;
+    struct fc_module *mod = NULL;
+    const struct teapot_fc_site *site = fc_find_site(*pc, &mod);
+    if (site != NULL) {
+        fc_apply_site(mod, site, uc, pc);
+        return true;
+    }
+    const struct teapot_fc_gen *gen = NULL;
+    if (!fc_find_gen(*pc, &gen, &mod) || !fc_apply_gen(gen, uc))
+        return false;
+    *pc = fc_at(mod->base, (size_t)((const char *)gen - (const char *)mod->base) + 4);
+    return true;
+}
