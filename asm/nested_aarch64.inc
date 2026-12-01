@@ -1,4 +1,5 @@
-/* Only x0, x1, x16, x17 and x19: all saved by the existing bootstrap. */
+/* Only x0, x1, x16, x17 and x19: all saved by the existing bootstrap.
+ * Density j (teapot_nested_density): see nested_x64.inc. */
 	LOAD_ADDR x16, checkpoint_cnt
 	ldr x0, [x16]
 	cmp x0, #MAX_CHECKPOINTS
@@ -16,7 +17,21 @@
 	strh w0, [x19]
 	sub w1, w0, #1
 	tst w0, w1
+	b.eq .Lhashed_root
+	LOAD_ADDR x16, teapot_nested_density
+	ldr x16, [x16]
+	cbz x16, .Lskip_checkpoint
+	clz w1, w0
+	mov w17, #31
+	sub w1, w17, w1
+	subs w1, w1, w16
+	b.le .Lhashed_root
+	mov w16, #1
+	lsl w16, w16, w1
+	sub w16, w16, #1
+	tst w0, w16
 	b.ne .Lskip_checkpoint
+.Lhashed_root:
 	LOAD_ADDR x16, teapot_nested_root_gen
 	ldr w0, [x16]
 	adds w0, w0, #1
@@ -65,13 +80,31 @@
 	movk x16, #0x49bb, lsl #32
 	movk x16, #0x94d0, lsl #48
 	madd x0, x1, x16, x0
+	mov w16, #1
+	lsl w16, w16, w1
+	sub w19, w19, w16
+	LOAD_ADDR x16, teapot_nested_density
+	ldr x16, [x16]
+	subs w1, w1, w16
+	b.le .Lhashed_done
+	/* w19 = offset in the octave, w1 = k - j; add sub-bucket (w19 >> w1) * C3. */
+	lsr w16, w19, w1
+	movz x17, #0xed03
+	movk x17, #0xd192, lsl #16
+	movk x17, #0x4a32, lsl #32
+	movk x17, #0xd1b5, lsl #48
+	madd x0, x16, x17, x0
 	eor x0, x0, x0, lsr #29
+	movz x17, #0xe5b9
+	movk x17, #0x1ce4, lsl #16
+	movk x17, #0x476d, lsl #32
+	movk x17, #0xbf58, lsl #48
 	mul x0, x0, x17
 	eor x0, x0, x0, lsr #32
 	mov w16, #1
 	lsl w16, w16, w1
-	sub w19, w19, w16
 	sub w16, w16, #1
+	and w19, w19, w16
 	and w0, w0, w16
 	cmp w19, w0
 	b.ne .Lskip_checkpoint

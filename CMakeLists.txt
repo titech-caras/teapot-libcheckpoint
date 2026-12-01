@@ -259,7 +259,7 @@ if(BUILD_TESTING)
     teapot_add_contract_test(density_both_extended "modules disagree on nested density"
         DEFINITIONS ${hashed_record_defs} TEST_CONTRACT_DENSITY=1 TEST_SECOND_DENSITY=3
         SOURCES src/nested_policy.c tests/contract_second_density.c)
-    teapot_add_contract_test(density_unsupported "exceeds this archive's maximum"
+    teapot_add_contract_test(density_three "contract accepted" ACCEPTED
         DEFINITIONS ${hashed_record_defs} TEST_CONTRACT_DENSITY=3 TEST_SECOND_DENSITY=3
         SOURCES src/nested_policy.c tests/contract_second_density.c)
     teapot_add_contract_test(density_range "outside the contract range"
@@ -638,25 +638,38 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND TARGET checkpoint_nested_hashed)
-    add_executable(checkpoint_nested_policy_test tests/nested_policy.c
-        tests/checkpoint_entry.S tests/contract_module_record.c)
-    teapot_configure_checkpoint_target(checkpoint_nested_policy_test)
-    target_compile_definitions(checkpoint_nested_policy_test PRIVATE ENABLE_NESTED_SPECULATION
-        ENABLE_HASHED_NESTED TEST_CONTRACT_REQUIRED=LIBCHECKPOINT_CAPABILITY_HASHED_NESTED)
-    target_compile_options(checkpoint_nested_policy_test PRIVATE -fno-pie)
-    target_link_options(checkpoint_nested_policy_test PRIVATE -no-pie)
-    if(CHECKPOINT_ARCH_NAME STREQUAL "riscv64")
-        target_link_options(checkpoint_nested_policy_test PRIVATE -Wl,--no-relax)
-    endif()
-    if(TEAPOT_ENABLE_COVERAGE)
-        target_sources(checkpoint_nested_policy_test PRIVATE tests/coverage_provider.c)
-    endif()
-    target_link_libraries(checkpoint_nested_policy_test PRIVATE checkpoint_nested_hashed)
-    add_test(NAME checkpoint_nested_policy COMMAND checkpoint_nested_policy_test)
+    # Density 0 keeps the original module record; 1..3 use the extended record.
+    foreach(density IN ITEMS 0 1 2 3)
+        if(density)
+            set(policy_suffix _density${density})
+        else()
+            set(policy_suffix "")
+        endif()
+        set(policy_target checkpoint_nested_policy${policy_suffix}_test)
+        add_executable(${policy_target} tests/nested_policy.c
+            tests/checkpoint_entry.S tests/contract_module_record.c)
+        teapot_configure_checkpoint_target(${policy_target})
+        target_compile_definitions(${policy_target} PRIVATE ENABLE_NESTED_SPECULATION
+            ENABLE_HASHED_NESTED TEST_CONTRACT_REQUIRED=LIBCHECKPOINT_CAPABILITY_HASHED_NESTED)
+        if(density)
+            target_compile_definitions(${policy_target} PRIVATE TEST_CONTRACT_DENSITY=${density})
+        endif()
+        target_compile_options(${policy_target} PRIVATE -fno-pie)
+        target_link_options(${policy_target} PRIVATE -no-pie)
+        if(CHECKPOINT_ARCH_NAME STREQUAL "riscv64")
+            target_link_options(${policy_target} PRIVATE -Wl,--no-relax)
+        endif()
+        if(TEAPOT_ENABLE_COVERAGE)
+            target_sources(${policy_target} PRIVATE tests/coverage_provider.c)
+        endif()
+        target_link_libraries(${policy_target} PRIVATE checkpoint_nested_hashed)
+        add_test(NAME checkpoint_nested_policy${policy_suffix} COMMAND ${policy_target})
+        set_tests_properties(checkpoint_nested_policy${policy_suffix} PROPERTIES TIMEOUT 120)
+    endforeach()
     add_test(NAME checkpoint_nested_seed COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/nested_seed.py" "$<TARGET_FILE:checkpoint_nested_policy_test>"
         "${CMAKE_CROSSCOMPILING_EMULATOR}")
-    set_tests_properties(checkpoint_nested_policy checkpoint_nested_seed PROPERTIES TIMEOUT 120)
+    set_tests_properties(checkpoint_nested_seed PROPERTIES TIMEOUT 120)
 endif()
 
 if(BUILD_TESTING AND CHECKPOINT_ARCH_NAME STREQUAL "x64")

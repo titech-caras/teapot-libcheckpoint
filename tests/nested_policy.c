@@ -12,6 +12,13 @@
 #include "nested_policy.h"
 #include "nested_model.h"
 
+/* The density in this program's module record (contract_module_record.c). */
+#ifdef TEST_CONTRACT_DENSITY
+#define DENSITY TEST_CONTRACT_DENSITY
+#else
+#define DENSITY 0
+#endif
+
 extern uint64_t max_checkpoints;
 extern uintptr_t checkpoint_target_metadata[CHECKPOINT_TARGET_METADATA_SIZE / 8];
 extern memory_history_t *memory_history_top;
@@ -48,7 +55,7 @@ static int decision(unsigned site, unsigned outcome, unsigned depth) {
     metadata(site, outcome);
     checkpoint_cnt = depth;
     int expected = model_decision(&reference[site], indices[site], outcome, depth,
-                                  &generation, teapot_nested_seed_word);
+                                  &generation, teapot_nested_seed_word, DENSITY);
     int actual = checkpoint_entry_probe(stack_top);
     if (actual != expected) {
         fprintf(stderr, "decision %u: site=%u outcome=%u depth=%u root=%" PRIu32
@@ -86,7 +93,7 @@ __attribute__((noreturn)) void checkpoint_test_transient_body(void) {
     for (unsigned i = 0; i < 32; ++i) {
         metadata(1, i & 1);
         int expected = model_decision(&reference[1], indices[1], i & 1, 1,
-                                      &generation, teapot_nested_seed_word);
+                                      &generation, teapot_nested_seed_word, DENSITY);
         unsigned before = inner_rollbacks;
         checkpoint_rollback_probe((char *)stack_top - 65536);
         assert(inner_rollbacks == before + expected);
@@ -101,6 +108,7 @@ __attribute__((noreturn)) void checkpoint_test_transient_body(void) {
 
 int main(int argc, char **argv) {
     libcheckpoint_enable(argc, argv);
+    assert(teapot_nested_density == DENSITY);
     /* The new archive must carry the usual libc bridges as well. */
     assert(strlen__dift_wrapper__("hashed") == 6);
     const char *pipe_data = getenv("TEAPOT_TEST_PIPE");
@@ -135,7 +143,8 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 0x10002; ++i)
         for (unsigned o = 0; o < 2; ++o)
             decision(0, o, 0);
-    assert(generation == 32);
+    /* Per outcome, min(2^k, 2^j) roots in each octave k = 0..15 (0xffff never). */
+    assert(generation == 2 * ((2u << DENSITY) - 1 + (15 - DENSITY) * (1u << DENSITY)));
     /* Several roots, all octave positions through e=10, both outcomes and
      * multiple site indices, interleaved across all transient depths. */
     for (unsigned root = 0; root < 5; ++root) {
@@ -166,12 +175,31 @@ int main(int argc, char **argv) {
         random = random * 1664525u + 1013904223u;
         decision(random % 3, (random >> 8) & 1, (random >> 16) % 7);
     }
+#if DENSITY > 0
+    /* Independent of the hash: in a fresh generation every visit nests while
+     * k <= j, then exactly one visit in each complete sub-bucket of 2^(k-j). */
+    for (unsigned o = 0; o < 2; ++o) {
+        teapot_nested_root_gen = generation = 0x5a5a5a5a + o;
+        unsigned allowed[16][1u << DENSITY];
+        memset(allowed, 0, sizeof allowed);
+        for (unsigned t = 1; t < 0x10000; ++t) {
+            unsigned e = model_octave(t), size = e > DENSITY ? 1u << (e - DENSITY) : 1;
+            allowed[e][e > DENSITY ? (t - (1u << e)) / size : t - (1u << e)] += decision(0, o, 1 + t % 5);
+        }
+        for (unsigned e = 0; e < 16; ++e)
+            for (unsigned b = 0; b < (e < DENSITY ? 1u << e : 1u << DENSITY); ++b)
+                if (e <= DENSITY)
+                    assert(allowed[e][b] == 1);
+                else
+                    assert(allowed[e][b] == 1 || (e == 15 && b == (1u << DENSITY) - 1 && allowed[e][b] == 0));
+    }
+#endif
     memset(sites, 0, sizeof sites);
     memset(reference, 0, sizeof reference);
     teapot_nested_root_gen = generation = 0;
     value = 7;
     metadata(0, 1);
-    assert(model_decision(&reference[0], indices[0], 1, 0, &generation, teapot_nested_seed_word));
+    assert(model_decision(&reference[0], indices[0], 1, 0, &generation, teapot_nested_seed_word, DENSITY));
     checkpoint_rollback_probe(stack_top);
     compare();
     assert(checkpoint_cnt == 0 && value == 7 && memory_history_top == memory_history);

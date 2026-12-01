@@ -32,6 +32,8 @@
 	/* Neither these globals nor the site's gen/tree words are checkpointed. */
 	RESERVE teapot_nested_root_gen, 8, 8
 	RESERVE teapot_nested_seed_word, 8, 8
+	/* The density all module records agree on, set once at start-up. */
+	RESERVE teapot_nested_density, 8, 8
 #endif
 
 	.section .note.GNU-stack,"",ELF_PROGBITS

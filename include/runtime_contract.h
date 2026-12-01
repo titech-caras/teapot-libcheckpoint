@@ -51,7 +51,7 @@
 #define LIBCHECKPOINT_CONTRACT_KIND_MODULE 2
 #define LIBCHECKPOINT_CONTRACT_HEADER_SIZE 48
 /* Largest schedule density implemented by this archive. */
-#define LIBCHECKPOINT_NESTED_DENSITY_MAX 0
+#define LIBCHECKPOINT_NESTED_DENSITY_MAX 3
 
 /* A runtime record lists what its archive provides; a module record lists
  * what the rewritten module requires. */

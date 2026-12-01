@@ -402,10 +402,6 @@ static void initialize_shadow_stack_state() {
 /* Module records of the rewritten code: one per instrumented module. */
 extern const char __start_teapot_contract[] __attribute__((weak));
 extern const char __stop_teapot_contract[] __attribute__((weak));
-#ifdef ENABLE_HASHED_NESTED
-static uint64_t active_nested_density LIBCHECKPOINT_PROTECTED_SECTION;
-LIBCHECKPOINT_ASSERT_PROTECTED(active_nested_density);
-#endif
 
 static const char *const contract_capability_names[] = {
     "nested", "aarch64_bti_pac", "dift_runtime", "x64_vector_full", "coverage",
@@ -490,8 +486,9 @@ static void check_runtime_contract_with_environment(char *const *environment) {
                 reject_contract("a density record requires hashed nested speculation", record->capabilities,
                                 LIBCHECKPOINT_CAPABILITY_HASHED_NESTED);
             memcpy(&density, cursor + sizeof(*record), sizeof(density));
-            if (density > 3)
-                reject_contract("nested density outside the contract range", density, 3);
+            if (density > LIBCHECKPOINT_NESTED_DENSITY_MAX)
+                reject_contract("nested density outside the contract range", density,
+                                LIBCHECKPOINT_NESTED_DENSITY_MAX);
         }
         if (modules == 0) {
             first_density = density;
@@ -505,11 +502,8 @@ static void check_runtime_contract_with_environment(char *const *environment) {
     }
     if (modules == 0)
         reject_contract("no module contract record in the record section", 0, runtime->fingerprint);
-    if (first_density > LIBCHECKPOINT_NESTED_DENSITY_MAX)
-        reject_contract("nested density exceeds this archive's maximum", first_density,
-                        LIBCHECKPOINT_NESTED_DENSITY_MAX);
 #ifdef ENABLE_HASHED_NESTED
-    active_nested_density = first_density;
+    teapot_nested_density = first_density;
 #endif
     /* Only a successful complete contract walk can authorize table pointers. */
     teapot_fault_registry_initialize_environment(__start_teapot_contract, __stop_teapot_contract,environment);
@@ -681,7 +675,7 @@ LIBCHECKPOINT_PRESERVE_MOST void libcheckpoint_disable() {
     libcheckpoint_enabled = false;
 
 #ifdef VERBOSE
-    print_statistics(); TEAPOT_NESTED_PRINT_SEED(active_nested_density);
+    print_statistics(); TEAPOT_NESTED_PRINT_SEED();
 #endif
 }
 
