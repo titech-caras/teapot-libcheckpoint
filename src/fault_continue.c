@@ -415,12 +415,23 @@ static bool fc_memory_fault(int sig, const siginfo_t *info) {
         return false;
     if (sig == SIGSEGV)
         return info->si_code == SEGV_MAPERR || info->si_code == SEGV_ACCERR
+#if defined(__x86_64__)
+            /* x64 reports a non-canonical (or misaligned vector) data address
+             * as #GP: SIGSEGV with SI_KERNEL.  At a table PC it is that. */
+            || info->si_code == SI_KERNEL
+#endif
 #ifdef SEGV_MTESERR
             || info->si_code == SEGV_MTESERR
 #endif
             ;
     if (sig == SIGBUS)
-        return info->si_code == BUS_ADRERR || info->si_code == BUS_ADRALN || info->si_code == BUS_OBJERR;
+        return info->si_code == BUS_ADRERR || info->si_code == BUS_ADRALN || info->si_code == BUS_OBJERR
+#if defined(__x86_64__)
+            /* The same non-canonical data address formed from rsp or rbp
+             * raises #SS, which x64 reports as SIGBUS with SI_KERNEL. */
+            || info->si_code == SI_KERNEL
+#endif
+            ;
     return false;
 }
 
