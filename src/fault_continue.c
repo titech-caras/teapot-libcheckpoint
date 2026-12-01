@@ -38,6 +38,7 @@ struct fc_module {
 
 static struct fc_module fc_modules[FC_MODULE_LIMIT] LIBCHECKPOINT_PROTECTED_SECTION;
 static size_t fc_module_count LIBCHECKPOINT_PROTECTED_SECTION;
+static size_t fc_site_total LIBCHECKPOINT_PROTECTED_SECTION;
 /* A dropped store's DIFT replay still writes the store's label through the
  * store's captured address.  Pointing that capture at this dummy (XOR-ed, so
  * that its shadow is the dummy) drops the label with the value, as the card
@@ -55,8 +56,15 @@ static void fc_redirect_slot(const struct teapot_fc_site *site, const void *dumm
     if (site->slot && site->slot <= SCRATCHPAD_SIZE - sizeof(uintptr_t))
         *(uintptr_t *)(scratchpad + site->slot) = (uintptr_t)dummy ^ (uintptr_t)DIFT_XOR_MASK;
 }
+uint64_t teapot_fc_continued_loads LIBCHECKPOINT_PROTECTED_SECTION;
+uint64_t teapot_fc_continued_stores LIBCHECKPOINT_PROTECTED_SECTION;
+static uint64_t fc_continued_gens LIBCHECKPOINT_PROTECTED_SECTION;
 LIBCHECKPOINT_ASSERT_PROTECTED(fc_modules);
 LIBCHECKPOINT_ASSERT_PROTECTED(fc_module_count);
+LIBCHECKPOINT_ASSERT_PROTECTED(fc_site_total);
+LIBCHECKPOINT_ASSERT_PROTECTED(teapot_fc_continued_loads);
+LIBCHECKPOINT_ASSERT_PROTECTED(teapot_fc_continued_stores);
+LIBCHECKPOINT_ASSERT_PROTECTED(fc_continued_gens);
 
 #if defined(__x86_64__)
 static const int fc_gregs[16] = {
@@ -128,6 +136,7 @@ bool teapot_fc_registry_initialize(const void *records_begin, const void *record
             fc_modules[fc_module_count].table = table;
             fc_modules[fc_module_count].base = (uintptr_t)table;
             fc_modules[fc_module_count].flags = table->flags;
+            fc_site_total += table->site_count;
             fc_module_count++;
             p += sizeof(*fc);
             continue;
@@ -343,11 +352,13 @@ static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *si
     const uintptr_t after = fc_at(mod->base, offset + 4);
 
     if (site->kind == TEAPOT_FC_KIND_STORE || site->kind == TEAPOT_FC_KIND_RMW) {
+        teapot_fc_continued_stores++;
         fc_pop_memlog(fc_effective_address(site, uc), site->size ? site->size : 1);
         fc_redirect_slot(site, fc_dummy_shadow);
         *pc = after;
         return;
     }
+    teapot_fc_continued_loads++;
     fc_redirect_slot(site, fc_zero_shadow);
 
     dift_tag_t label = 0;
@@ -460,6 +471,24 @@ bool teapot_fc_try(int sig, siginfo_t *info, void *context) {
     const struct teapot_fc_gen *gen = NULL;
     if (!fc_find_gen(*pc, &gen, &mod) || !fc_apply_gen(gen, uc))
         return false;
+    fc_continued_gens++;
     *pc = fc_at(mod->base, (size_t)((const char *)gen - (const char *)mod->base) + 4);
     return true;
+}
+
+/* Optional count report: TEAPOT_FC_COUNTS=1 makes the runtime print one
+ * already-filtered line at exit. */
+static void teapot_fc_print_counts(void) {
+    fprintf(stderr, "[teapot], FC_COUNTS modules=%zu sites=%zu loads=%llu stores=%llu sigsegv=%llu gens=%llu\n",
+            fc_module_count, fc_site_total,
+            (unsigned long long)teapot_fc_continued_loads,
+            (unsigned long long)teapot_fc_continued_stores,
+            (unsigned long long)simulation_statistics.rollback_reason[ROLLBACK_SIGSEGV],
+            (unsigned long long)fc_continued_gens);
+}
+
+void teapot_fc_register_counts(void) {
+    const char *enabled = getenv("TEAPOT_FC_COUNTS");
+    if (enabled != NULL && enabled[0] != '\0' && enabled[0] != '0')
+        atexit(teapot_fc_print_counts);
 }

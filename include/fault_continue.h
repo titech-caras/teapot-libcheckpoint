@@ -105,4 +105,6 @@ bool teapot_fc_registry_initialize(const void *records_begin, const void *record
 /* Consume a synchronous fault at a table PC.  Returns true when the signal
  * handler must simply return with the ucontext ready to resume. */
 bool teapot_fc_try(int sig, siginfo_t *info, void *ucontext);
+/* TEAPOT_FC_COUNTS=1 prints continued load/store counts at exit. */
+void teapot_fc_register_counts(void);
 #endif

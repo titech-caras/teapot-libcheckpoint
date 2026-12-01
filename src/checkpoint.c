@@ -645,6 +645,9 @@ static void libcheckpoint_prepare_runtime(int argc, char **argv) {
     (void)argv;
 #endif
     setup_signal_handler();
+#ifdef ENABLE_FAULT_CONTINUE
+    teapot_fc_register_counts();
+#endif
     libcheckpoint_runtime_initialized = true; TEAPOT_NESTED_SEED_INIT(argc, argv);
 }
 
