@@ -346,6 +346,14 @@ if(BUILD_TESTING)
     teapot_configure_checkpoint_target(checkpoint_dift_mapping_test)
     add_test(NAME checkpoint_dift_mapping COMMAND checkpoint_dift_mapping_test)
 
+    add_executable(checkpoint_dift_gap_reserve_test tests/dift_gap_reserve.c src/shadow_mapping.c)
+    target_include_directories(checkpoint_dift_gap_reserve_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include" include)
+    target_compile_definitions(checkpoint_dift_gap_reserve_test PRIVATE DIFT_XOR_MASK=0x70000000ULL
+        DIFT_APP_RANGE0_START=0x10000000ULL DIFT_APP_RANGE0_END=0x10100000ULL
+        DIFT_APP_RANGE1_START=0x20000000ULL DIFT_APP_RANGE1_END=0x20100000ULL
+        DIFT_APP_RANGE2_START=0x40000000ULL DIFT_APP_RANGE2_END=0x40100000ULL)
+    add_test(NAME checkpoint_dift_gap_reserve COMMAND checkpoint_dift_gap_reserve_test)
+
     if(TEAPOT_SHADOW_MAPPING_ENFORCEMENT)
         add_executable(checkpoint_shadow_mapping_test tests/shadow_mapping.c src/shadow_mapping.c)
         teapot_configure_checkpoint_target(checkpoint_shadow_mapping_test)
