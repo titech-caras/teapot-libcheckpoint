@@ -7,6 +7,13 @@ function(teapot_dift_layout name)
     set(multi_value_args APP_RANGES)
     cmake_parse_arguments(LAYOUT "" "${one_value_args}" "${multi_value_args}" ${ARGN})
 
+    # Without the ASan allocator, native libc brk uses the middle VMA48 window.
+    # Stop at the XOR shadow of the top 64 GiB application window.
+    # Only the MTE runtime needs this middle application range.
+    if(name STREQUAL "aarch64-vma48" AND TEAPOT_AARCH64_TAG_STORAGE STREQUAL "mte")
+        list(APPEND LAYOUT_APP_RANGES 0x800000000000:0xbff000000000)
+    endif()
+
     if(NOT LAYOUT_ARCH)
         message(FATAL_ERROR "DIFT layout ${name} does not define ARCH")
     endif()

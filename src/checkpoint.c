@@ -18,6 +18,10 @@
 #include <sys/prctl.h>
 #include <unistd.h>
 
+#if defined(__aarch64__)
+#include "early_stack_mapping.h"
+#endif
+
 #if defined(__x86_64__)
 #include <cpuid.h>
 #endif
@@ -365,22 +369,7 @@ static void initialize_shadow_stack_state() {
     uintptr_t stack_mapping_start = sp & ~page_mask;
     uintptr_t stack_mapping_end = (sp + page_mask) & ~page_mask;
 
-    FILE *maps = fopen("/proc/self/maps", "r");
-    if (maps != NULL) {
-        char line[256];
-        while (fgets(line, sizeof(line), maps) != NULL) {
-            unsigned long long range_start;
-            unsigned long long range_end;
-            if (sscanf(line, "%llx-%llx", &range_start, &range_end) != 2)
-                continue;
-            if ((uintptr_t)range_start <= sp && sp < (uintptr_t)range_end) {
-                stack_mapping_start = (uintptr_t)range_start;
-                stack_mapping_end = (uintptr_t)range_end;
-                break;
-            }
-        }
-        fclose(maps);
-    }
+    early_stack_mapping(sp, &stack_mapping_start, &stack_mapping_end);
 
     uintptr_t app_stack_size = (uintptr_t)AARCH64_SHADOW_STACK_SIZE;
     if (stack_mapping_end < 2 * app_stack_size) {

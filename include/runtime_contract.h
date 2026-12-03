@@ -22,8 +22,11 @@
  *
  * At start-up the runtime's .preinit_array entry checks every module record
  * (checkpoint.c): before every constructor in .init_array, but after the
- * .preinit_array entries of objects linked before the runtime (on RISC-V the
- * C library's load_gp, rewritten with the program) and after IFUNC resolvers.
+ * .preinit_array entries of objects linked before the runtime. On x64 and ARM,
+ * link with Teapot's early-runtime layout so shadow setup precedes ASan's
+ * callbacks into executable exports. On RISC-V the
+ * C library's load_gp, rewritten with the program, must run first. The check
+ * also runs after IFUNC resolvers.
  * It cannot tell how many modules a program has: a module without any record
  * linked next to one with a record is not noticed here.
  *
