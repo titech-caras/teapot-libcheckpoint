@@ -165,6 +165,8 @@
     "x64-train-cov-ON-enf-ON/libcheckpoint_nested_hashed.a"
   ],
   "symbols": [
+    "__fgets_chk__dift_wrapper__",
+    "__fread_chk__dift_wrapper__",
     "__isoc23_strtol__dift_wrapper__",
     "__isoc23_strtoll__dift_wrapper__",
     "__isoc23_strtoul__dift_wrapper__",
@@ -219,6 +221,7 @@
     "__libcheckpoint_contract_v2_fc5722139c9201d7",
     "__memcpy_chk__dift_wrapper__",
     "__memset_chk__dift_wrapper__",
+    "__read_chk__dift_wrapper__",
     "__strncat_chk__dift_wrapper__",
     "__sysv_signal__teapot_wrapper__",
     "atoi__dift_wrapper__",

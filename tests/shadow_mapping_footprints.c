@@ -19,10 +19,13 @@ static int footprint_getpagesize(void);
 #endif
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 extern long syscall(long, ...);
+/* Not under test here; tests/shadow_mapping.c checks the tags of file mappings. */
+void dift_set_mem_tags(void *address, unsigned char tag, size_t length) { (void)address; (void)tag; (void)length; }
 
 enum { MEMINFO_FD = 10001, SMAPS_FD = 10002 };
 static const char *meminfo_text, *smaps_text;

@@ -2,11 +2,13 @@
 #define _LARGEFILE64_SOURCE
 #include "shadow_mapping.h"
 #include "config.h"
+#include "dift_support.h"
 #include <errno.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -232,6 +234,16 @@ void *mremap__teapot_wrapper__(void *old, size_t old_size, size_t new_size, int 
     return result;
 }
 
+/* A file mapping is program input, like read. The rest of its last page has no file bytes. */
+static void tag_file_mapping(void *address, size_t length, int flags, int fd, off64_t offset) {
+    struct stat64 file;
+    if (address == MAP_FAILED || (flags & MAP_ANONYMOUS) || fstat64(fd,&file)) return;
+    size_t bytes = file.st_size > offset ? (size_t)(file.st_size-offset) : 0;
+    if (bytes > length) bytes = length;
+    dift_set_mem_tags(address,TAG_ATTACKER,bytes);
+    dift_set_mem_tags((char *)address+bytes,0,length-bytes);
+}
+
 void *mmap__teapot_wrapper__(void *address, size_t length, int protection, int flags,
                             int fd, off_t offset) {
     int saved = errno;
@@ -239,7 +251,9 @@ void *mmap__teapot_wrapper__(void *address, size_t length, int protection, int f
     check_fixed_mapping(address,length,flags,fd);
     errno = saved;
     void *result = mmap(address,length,protection,flags,fd,offset);
-    mapping_restore_signals(&guard,errno);
+    saved = errno;
+    tag_file_mapping(result,length,flags,fd,offset);
+    mapping_restore_signals(&guard,saved);
     return result;
 }
 
@@ -250,6 +264,8 @@ void *mmap64__teapot_wrapper__(void *address, size_t length, int protection, int
     check_fixed_mapping(address,length,flags,fd);
     errno = saved;
     void *result = mmap64(address,length,protection,flags,fd,offset);
-    mapping_restore_signals(&guard,errno);
+    saved = errno;
+    tag_file_mapping(result,length,flags,fd,offset);
+    mapping_restore_signals(&guard,saved);
     return result;
 }

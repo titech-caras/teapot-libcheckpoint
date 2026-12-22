@@ -75,6 +75,7 @@ set(CHECKPOINT_RUNTIME_SOURCES
     src/dift_support.c
     src/shadow_mapping.c
     src/dift_wrappers/dift_wrappers.c
+    src/dift_wrappers/fortified_input.c
     src/report_gadget.c)
 if(TEAPOT_EXPERIMENTAL_AARCH64_BTI)
     list(APPEND CHECKPOINT_RUNTIME_SOURCES src/aarch64_bti.c asm/aarch64_bti.S src/aarch64_pac.c)

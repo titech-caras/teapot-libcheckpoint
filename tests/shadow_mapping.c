@@ -25,6 +25,14 @@ static unsigned char *owned,*other;
 static unsigned checks;
 static int *side_effect_calls;
 
+/* Record the tags that a file mapping gets; this test maps no tag memory. */
+static struct { void *address; unsigned tag; size_t length; } tagged[4];
+static unsigned tag_calls;
+void dift_set_mem_tags(void *address,unsigned char tag,size_t length) {
+    if(tag_calls<4) { tagged[tag_calls].address=address; tagged[tag_calls].tag=tag; tagged[tag_calls].length=length; }
+    ++tag_calls;
+}
+
 int __real_mprotect(void *,size_t,int);
 int __wrap_mprotect(void *p,size_t n,int prot) { ++*side_effect_calls; return __real_mprotect(p,n,prot); }
 int __real_pkey_mprotect(void *,size_t,int,int);
@@ -159,6 +167,22 @@ int main(void) {
     assert(via==destination && errno==E2BIG && *(unsigned char *)via==0x41);
     assert(!munmap__teapot_wrapper__(via,2*page));
     assert(!munmap(span,5*page));
+
+    /* A file mapping is input: its file bytes are attacker data, the rest of the mapping is not. */
+    assert(tag_calls==0);
+    int file=memfd_create("input",0); assert(file>=0 && !ftruncate(file,(off_t)page+10));
+    for(unsigned wide=0;wide<2;++wide) for(unsigned second=0;second<2;++second) {
+        size_t bytes=second ? 10 : page+10, length=2*page-second*page;
+        tag_calls=0; errno=E2BIG;
+        via=wide ? mmap64__teapot_wrapper__(NULL,length,PROT_READ,MAP_PRIVATE,file,(off64_t)(second*page))
+                 : mmap__teapot_wrapper__(NULL,length,PROT_READ,MAP_PRIVATE,file,(off_t)(second*page));
+        assert(via!=MAP_FAILED && errno==E2BIG && tag_calls==2);
+        assert(tagged[0].address==via && tagged[0].tag==1 && tagged[0].length==bytes);
+        assert(tagged[1].address==(char *)via+bytes && tagged[1].tag==0 && tagged[1].length==length-bytes);
+        assert(!munmap(via,length));
+    }
+    tag_calls=0; errno=0; via=mmap__teapot_wrapper__(NULL,page,PROT_READ,MAP_PRIVATE,-1,0);
+    assert(via==MAP_FAILED && errno==EBADF && tag_calls==0);
     printf("mapping enforcement PASS refusals=%u nonoverlap/errno/variadic/internal-bypass\n",checks);
     return 0;
 }

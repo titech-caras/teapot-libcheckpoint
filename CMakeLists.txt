@@ -436,6 +436,22 @@ if(BUILD_TESTING)
             COMMAND checkpoint_dift_wrappers_test ${check})
     endforeach()
 
+    # Instrumented programs are linked with LLD; GNU ld cannot define a versioned name in an executable.
+    find_program(TEAPOT_TEST_LLD ld.lld HINTS /usr/lib/llvm-18/bin)
+    if(TEAPOT_TEST_LLD)
+        get_filename_component(TEAPOT_TEST_LLD_DIR "${TEAPOT_TEST_LLD}" DIRECTORY)
+        add_library(checkpoint_input_test_archive STATIC
+            src/dift_wrappers/dift_wrappers.c src/dift_wrappers/fortified_input.c)
+        add_executable(checkpoint_fortified_input_test tests/fortified_input.c)
+        foreach(target IN ITEMS checkpoint_input_test_archive checkpoint_fortified_input_test)
+            target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include" include)
+            target_compile_definitions(${target} PRIVATE DIFT_XOR_MASK=0x70000000ULL)
+        endforeach()
+        target_link_options(checkpoint_fortified_input_test PRIVATE "-B${TEAPOT_TEST_LLD_DIR}" -fuse-ld=lld)
+        target_link_libraries(checkpoint_fortified_input_test PRIVATE checkpoint_input_test_archive)
+        add_test(NAME checkpoint_fortified_input COMMAND checkpoint_fortified_input_test)
+    endif()
+
     teapot_dfsan_wrapper_object(checkpoint_dfsan_wrappers_test_objects)
     target_include_directories(checkpoint_dfsan_wrappers_test_objects PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/include" include)
