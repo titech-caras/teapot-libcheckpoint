@@ -67,6 +67,7 @@ set(_contract_abi
     "shadow_registry.end_offset|offsetof(struct teapot_shadow_range,end)"
     "shadow_registry.rw_offset|offsetof(struct teapot_shadow_range,normal_rw_dift)"
     "memlog.capacity|MEM_HISTORY_LEN"
+    "dift.library_label_rules|LIBCHECKPOINT_LIBRARY_LABEL_RULES"
     "dift.xor_mask|DIFT_XOR_MASK"
     "dift.asan_shadow_offset|LCK_DIFT_ASAN_SHADOW_OFFSET"
     "dift.reg_tags_size|DIFT_REG_TAGS_SIZE"

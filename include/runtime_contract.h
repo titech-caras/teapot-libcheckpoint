@@ -48,6 +48,11 @@
  */
 
 #define LIBCHECKPOINT_CONTRACT_VERSION 2
+/* Who labels the results and the input of library calls: the wrappers here, or the code Teapot emits around
+ * the call. The two must agree, so a change of the rules gets a new number, here and in Teapot.
+ * 2: file mappings and fortified reads are input; the fortified copies, stpcpy, strndup, strlcat and wmemmove
+ *    have wrappers, which label the result. */
+#define LIBCHECKPOINT_LIBRARY_LABEL_RULES 2
 /* The bytes "TPCT" in a little-endian word. */
 #define LIBCHECKPOINT_CONTRACT_MAGIC 0x54435054
 #define LIBCHECKPOINT_CONTRACT_KIND_RUNTIME 1
