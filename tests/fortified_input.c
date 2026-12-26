@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #undef NDEBUG
 #include <assert.h>
+#include <dlfcn.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +38,35 @@ void dift_set_mem_tags(void *address, dift_tag_t tag, size_t length) {
 void dift_copy_mem_tags(void *d, const void *s, size_t n) { (void)d; (void)s; (void)n; }
 void dift_move_mem_tags(void *d, const void *s, size_t n) { (void)d; (void)s; (void)n; }
 
+/* The same input and bounds for libc's own __fgets_chk and the wrapper: result, buffer and what is left to read. */
+static void compare_fgets(char *(*real)(char *, size_t, int, FILE *), const char *input, size_t length,
+                          size_t size, int n) {
+    struct { int status; char result, buffer[16]; int next; } seen[2];
+    for (int wrapper = 0; wrapper < 2; wrapper++) {
+        int fd = memfd_create("line", 0), out[2];
+        assert(write(fd, input, length) == (ssize_t)length && lseek(fd, 0, SEEK_SET) == 0 && pipe(out) == 0);
+        memset(&seen[wrapper], 0, sizeof(seen[0]));
+        pid_t child = fork();
+        if (child == 0) {
+            close(STDERR_FILENO);
+            FILE *stream = fdopen(fd, "r");
+            memset(seen[0].buffer, '#', sizeof(seen[0].buffer));
+            char *result = (wrapper ? call_fgets : real)(seen[0].buffer, size, n, stream);
+            seen[0].result = result == seen[0].buffer ? 1 : result == NULL ? 2 : 3;
+            seen[0].next = fgetc(stream);
+            _exit(write(out[1], &seen[0], sizeof(seen[0])) != sizeof(seen[0]));
+        }
+        int status;
+        assert(waitpid(child, &status, 0) == child);
+        close(out[1]);
+        assert(read(out[0], &seen[wrapper], sizeof(seen[0])) >= 0);
+        seen[wrapper].status = status;
+        close(out[0]);
+        close(fd);
+    }
+    assert(memcmp(&seen[0], &seen[1], sizeof(seen[0])) == 0);
+}
+
 static void expect(void *address, size_t length) {
     assert(tagged.address == address && tagged.tag == TAG_ATTACKER && tagged.length == length);
     memset(&tagged, 0, sizeof(tagged));
@@ -55,6 +85,15 @@ int main(void) {
     assert(lseek(fd, 0, SEEK_SET) == 0);
     assert(call_read(fd, buffer, 3, sizeof(buffer)) == 3 && !memcmp(buffer, "abc", 3));
     expect(buffer, 3);
+
+    char *(*real)(char *, size_t, int, FILE *) = (char *(*)(char *, size_t, int, FILE *))dlsym(RTLD_NEXT, "__fgets_chk");
+    assert(real != NULL && real != call_fgets);
+    static const char line[] = "abc\0d\nrest";
+    for (int n = -1; n <= 10; n++)
+        for (size_t size = 0; size <= 9; size++)
+            compare_fgets(real, line, sizeof(line) - 1, size, n);
+    compare_fgets(real, "", 0, 8, 8);           /* end of file */
+    compare_fgets(real, "ab", 2, 8, 8);         /* a last line without its end */
 
     pid_t child = fork();
     if (child == 0) {
