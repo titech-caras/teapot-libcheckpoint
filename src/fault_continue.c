@@ -223,7 +223,7 @@ static uintptr_t *fc_gpr(ucontext_t *uc, unsigned id) {
 #endif
 }
 
-static void fc_zero_destination(ucontext_t *uc, uint8_t dest, bool vector) {
+static void fc_zero_destination(ucontext_t *uc, const struct teapot_fc_site *site, uint8_t dest, bool vector) {
     if (dest == TEAPOT_FC_DEST_NONE)
         return;
     if (vector) {
@@ -235,18 +235,47 @@ static void fc_zero_destination(ucontext_t *uc, uint8_t dest, bool vector) {
                     uc->uc_mcontext.fpregs->_xmm[number].element[word] = 0;
         }
 #elif defined(__aarch64__)
-        uintptr_t *reg = fc_fpsimd_register(uc, dest);
-        if (reg != NULL)
-            for (unsigned word = 0; word < 4; word++)
-                ((uint32_t *)reg)[word] = 0;
+        const unsigned size = site->extra ? 1u << (site->extra >> 4 & 7) : 16;
+        for (unsigned more = 0; more <= site->part; more++) {
+            uintptr_t *reg = fc_fpsimd_register(uc, dest + more);
+            if (reg != NULL)
+                for (unsigned byte = 0; byte < size; byte++)
+                    ((volatile uint8_t *)reg)[(site->extra & 15) * size + byte] = 0;
+        }
 #else
         (void)uc;
 #endif
         return;
     }
     uintptr_t *reg = fc_gpr(uc, dest);
+#if defined(__x86_64__)
+    static const uintptr_t kept[4] = { 0, ~(uintptr_t)0xff, ~(uintptr_t)0xffff, ~(uintptr_t)0xff00 };
+    if (reg != NULL)
+        *reg &= kept[site->part & 3];
+#else
+    (void)site;
     if (reg != NULL)
         *reg = 0;
+#endif
+}
+
+#if defined(__x86_64__)
+/* Whether the condition of a cmovcc holds in the interrupted flags. */
+static bool fc_condition(const ucontext_t *uc, unsigned cc) {
+    const unsigned long flags = (unsigned long)uc->uc_mcontext.gregs[REG_EFL];
+    const bool carry = flags & 1, parity = flags >> 2 & 1, zero = flags >> 6 & 1;
+    const bool less = (flags >> 7 & 1) != (flags >> 11 & 1);
+    const bool holds[8] = { flags >> 11 & 1, carry, zero, carry || zero, flags >> 7 & 1, parity, less, zero || less };
+    return holds[cc >> 1 & 7] != (cc & 1);
+}
+#endif
+
+static void fc_write_back(ucontext_t *uc, const struct teapot_fc_site *site) {
+    uintptr_t *base = site->flags & TEAPOT_FC_WRITEBACK ? fc_gpr(uc, site->base) : NULL;
+    if (base == NULL)
+        return;
+    const uintptr_t *added = site->index != TEAPOT_FC_INDEX_NONE ? fc_gpr(uc, site->index) : NULL;
+    *base += added != NULL ? *added : (uintptr_t)(intptr_t)site->writeback;
 }
 
 static unsigned fc_tag_id(uint8_t dest, bool vector) {
@@ -355,11 +384,22 @@ static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *si
         teapot_fc_continued_stores++;
         fc_pop_memlog(fc_effective_address(site, uc), site->size ? site->size : 1);
         fc_redirect_slot(site, fc_dummy_shadow);
+        fc_write_back(uc, site);
         *pc = after;
         return;
     }
     teapot_fc_continued_loads++;
     fc_redirect_slot(site, fc_zero_shadow);
+#if defined(__x86_64__)
+    if (site->extra && !fc_condition(uc, site->extra)) {
+        /* No move: the register and its label stay. A 32-bit form clears the upper half all the same. */
+        uintptr_t *reg = fc_gpr(uc, site->dest0);
+        if (reg != NULL && site->size == 4)
+            *reg = (uint32_t)*reg;
+        *pc = after;
+        return;
+    }
+#endif
 
     dift_tag_t label = 0;
     if (site->flags & TEAPOT_FC_ADDR0)
@@ -375,8 +415,8 @@ static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *si
     }
     label |= extra;
 
-    fc_zero_destination(uc, site->dest0, site->flags & TEAPOT_FC_DEST0_VECTOR);
-    fc_zero_destination(uc, site->dest1, site->flags & TEAPOT_FC_DEST1_VECTOR);
+    fc_zero_destination(uc, site, site->dest0, site->flags & TEAPOT_FC_DEST0_VECTOR);
+    fc_zero_destination(uc, site, site->dest1, site->flags & TEAPOT_FC_DEST1_VECTOR);
     /* The labels in dift_reg_tags are those before the replay of this load's
      * batch, which may also hold the replays of instructions in front of it.
      * They still read the destination's old label (mov rcx, rax; mov rax, [rax]),
@@ -392,11 +432,7 @@ static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *si
         fc_queue_tag(site->dest1, site->flags & TEAPOT_FC_DEST1_VECTOR, label);
     }
 
-    if (site->flags & TEAPOT_FC_WRITEBACK) {
-        uintptr_t *base = fc_gpr(uc, site->base);
-        if (base != NULL)
-            *base += (intptr_t)site->writeback;
-    }
+    fc_write_back(uc, site);
     *pc = after;
 }
 

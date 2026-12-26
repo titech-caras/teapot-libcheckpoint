@@ -63,9 +63,13 @@ struct teapot_fc_site {
     uint8_t addr0, addr1;       /* Tag sources; 0xff = absent. */
     uint8_t dest0, dest1;       /* 0xff = none; high bit = vector. */
     uint8_t size;
-    int16_t writeback;
+    int16_t writeback;          /* With WRITEBACK, an index and scale 0, the index register is added instead. */
     uint32_t slot;              /* Scratchpad byte offset of the replay's captured address, or 0. */
-    uint8_t reserved[2];
+    /* What of the destination the load writes.
+     * x64: part 0 the register, 1 its low byte, 2 its low word, 3 ah/bh/ch/dh; extra 0x10 | cc for cmovcc.
+     * AArch64 vectors: part more registers after dest0; extra 0 whole registers, or one lane:
+     * 0x80 | log2(bytes) << 4 | index. */
+    uint8_t part, extra;
 };
 _Static_assert(sizeof(struct teapot_fc_site) == TEAPOT_FC_SITE_ENTRY_SIZE, "fault-continue site entry");
 
