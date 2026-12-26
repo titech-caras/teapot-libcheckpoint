@@ -293,6 +293,8 @@ if(BUILD_TESTING)
         DEFINITIONS TEST_CONTRACT_FINGERPRINT=1)
     teapot_add_contract_test(version "another contract version"
         DEFINITIONS TEST_CONTRACT_VERSION=999)
+    teapot_add_contract_test(fault_continue_version "another fault-continue version"
+        SOURCES tests/contract_fault_continue_record.c)
     teapot_add_contract_test(capability "capabilities this archive lacks: nested"
         DEFINITIONS TEST_CONTRACT_REQUIRED=LIBCHECKPOINT_CAPABILITY_NESTED)
     if(TEAPOT_SHADOW_MAPPING_ENFORCEMENT)

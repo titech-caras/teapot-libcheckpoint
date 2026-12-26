@@ -22,7 +22,7 @@
  */
 #define TEAPOT_FC_MAGIC 0x43465054u /* "TPFC" */
 #define TEAPOT_FC_RECORD_KIND 3
-#define TEAPOT_FC_VERSION 2
+#define TEAPOT_FC_VERSION 3 /* 3: teapot_fc_site.replayed; without it a load's label cannot be placed. */
 #define TEAPOT_FC_HEADER_SIZE 32
 #define TEAPOT_FC_SITE_ENTRY_SIZE 32
 #define TEAPOT_FC_GEN_ENTRY_SIZE 16
@@ -65,7 +65,8 @@ struct teapot_fc_site {
     uint8_t size;
     int16_t writeback;
     uint32_t slot;              /* Scratchpad byte offset of the replay's captured address, or 0. */
-    uint8_t reserved[2];
+    uint8_t replayed;           /* 1: the access's DIFT replay runs before the access (it ends its block). */
+    uint8_t reserved[1];
 };
 _Static_assert(sizeof(struct teapot_fc_site) == TEAPOT_FC_SITE_ENTRY_SIZE, "fault-continue site entry");
 

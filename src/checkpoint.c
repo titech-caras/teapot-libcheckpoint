@@ -444,7 +444,9 @@ static void check_runtime_contract_with_environment(char *const *environment) {
             /* A fault-continue record shares the kept section with the module
              * record; it carries no JSON. */
             const struct teapot_fc_record *fc = (const void *)cursor;
-            if (remaining < sizeof(*fc) || fc->version != TEAPOT_FC_VERSION ||
+            if (remaining >= sizeof(*fc) && fc->version != TEAPOT_FC_VERSION)
+                reject_contract("a module uses another fault-continue version", fc->version, TEAPOT_FC_VERSION);
+            if (remaining < sizeof(*fc) ||
                 fc->kind != TEAPOT_FC_RECORD_KIND || fc->header_size != sizeof(*fc))
                 reject_contract("malformed fault-continue record", fc->magic, TEAPOT_FC_MAGIC);
             cursor += sizeof(*fc);
