@@ -381,10 +381,10 @@ static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *si
      * batch, which may also hold the replays of instructions in front of it.
      * They still read the destination's old label (mov rcx, rax; mov rax, [rax]),
      * so the load's label waits in the queue, which the load's own replay
-     * applies.  Only a load whose replay has already run (it ends its block)
-     * gets its label directly: a queued one would wait for the next block's
-     * replay and reach whatever the register holds by then. */
-    if (site->replayed) {
+     * applies.  Only a load without a replay (no slot) gets its label directly:
+     * a queued one would wait for another load's replay and reach whatever the
+     * register holds by then. */
+    if (site->slot == 0) {
         fc_write_tag(site->dest0, site->flags & TEAPOT_FC_DEST0_VECTOR, label);
         fc_write_tag(site->dest1, site->flags & TEAPOT_FC_DEST1_VECTOR, label);
     } else if (label) {
