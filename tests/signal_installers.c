@@ -88,7 +88,9 @@ static void holds(void) {
     assert(sigset__teapot_wrapper__(owned_signal, SIG_IGN) == SIG_HOLD);
     assert(sigset__teapot_wrapper__(owned_signal, SIG_DFL) == SIG_IGN);
     struct sigaction direct;
-    assert(sigaction(owned_signal, NULL, &direct) == 0 && direct.sa_handler == SIG_DFL);
+    assert(sigaction(owned_signal, NULL, &direct) == 0);
+    /* The kernel gets SIG_DFL only for signals that no fault raises. */
+    if (is_fault_signal(owned_signal)) runtime_owned(0); else assert(direct.sa_handler == SIG_DFL);
     assert(sigset__teapot_wrapper__(SIGUSR1, first) == SIG_DFL);
     assert(sigset__teapot_wrapper__(SIGUSR1, SIG_HOLD) == first);
     assert(sigset__teapot_wrapper__(SIGUSR1, SIG_HOLD) == SIG_HOLD);

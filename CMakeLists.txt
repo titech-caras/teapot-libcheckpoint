@@ -520,6 +520,9 @@ if(BUILD_TESTING)
         COMMAND checkpoint_signal_handler_test redirect)
     add_test(NAME checkpoint_signal_registration
         COMMAND checkpoint_signal_handler_test registration)
+    add_test(NAME checkpoint_signal_dispositions
+        COMMAND checkpoint_signal_handler_test dispositions)
+    set_tests_properties(checkpoint_signal_dispositions PROPERTIES TIMEOUT 60)
     add_test(NAME checkpoint_signal_unmanaged
         COMMAND checkpoint_signal_handler_test unmanaged)
     add_test(NAME checkpoint_signal_user_faults
@@ -567,9 +570,13 @@ if(BUILD_TESTING)
         endif()
         target_link_options(checkpoint_signal_handler_asan_test PRIVATE
             -Wl,--wrap=fprintf -Wl,--wrap=strsignal -no-pie -fsanitize=address)
+        if(CHECKPOINT_ARCH_NAME STREQUAL "riscv64")
+            # Relaxed references to the section's end can get out of reach.
+            target_link_options(checkpoint_signal_handler_asan_test PRIVATE -Wl,--no-relax)
+        endif()
         # A timeout, because an ASan report can stall in clang's external
         # symbolizer instead of failing.
-        foreach(check IN ITEMS forward registration user-faults)
+        foreach(check IN ITEMS forward registration dispositions user-faults)
             add_test(NAME checkpoint_signal_poisoned_${check}
                 COMMAND checkpoint_signal_handler_asan_test ${check})
             set_tests_properties(checkpoint_signal_poisoned_${check} PROPERTIES

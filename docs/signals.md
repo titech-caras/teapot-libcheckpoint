@@ -11,7 +11,7 @@ Teapot sends the program's calls of `sigaction`, `signal`, `bsd_signal`, `ssigna
 - The program's signal mask, `SA_NODEFER`, `SA_RESETHAND`, `SA_RESTART`, `SA_NOCLDSTOP` and `SA_NOCLDWAIT` apply. `signal`, `bsd_signal` and `ssignal` restart system calls, as in glibc.
 - A question for the current setting returns the program's setting, not the runtime's.
 
-`SIG_DFL` and `SIG_IGN` go directly to the kernel.
+`SIG_DFL` and `SIG_IGN` go directly to the kernel, except for the runtime's own signals. For these, the runtime's handler stays installed, so that faults on wrong paths still end only the path. Outside wrong paths it does what the kernel would do: with `SIG_DFL`, a fault or a signal that somebody sends ends the program; with `SIG_IGN`, a signal that somebody sends has no effect, and a fault ends the program all the same. This also holds for a setting that the program had when it was started.
 
 ## Signal stack
 
@@ -19,6 +19,7 @@ All handlers run on a stack of the runtime. It has room for the kernel's frame a
 
 ## Limits
 
-- `SIG_DFL` or `SIG_IGN` for one of the runtime's own signals also removes the runtime's handler. The next fault on a wrong path then ends the program.
+- If the program ignores one of the runtime's own signals and somebody sends it, system calls that the kernel never restarts, such as `poll` and `nanosleep`, return early.
+- If the program ignores one of these signals and then replaces itself with `exec`, the new program starts with `SIG_DFL` instead of `SIG_IGN`.
 - `sigaction` calls inside the C library, ASan or a library that is not rewritten do not pass through the runtime and can replace its handler.
 - A handler that needs more than 64 KiB of stack is not supported, and neither is `siginterrupt`.

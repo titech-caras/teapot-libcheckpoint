@@ -1,10 +1,13 @@
 #define _GNU_SOURCE
 #undef NDEBUG
 #include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <ucontext.h>
@@ -307,6 +310,111 @@ static void check_user_fault_signals(void) {
     }
 }
 
+/* A real fault of the kind, not a raise(). Returns if this CPU has none. */
+static void cause_fault(int sig) {
+    if (sig == SIGSEGV)
+        *(volatile int *)8 = 1;
+    if (sig == SIGILL)
+        illegal_instruction();
+    if (sig == SIGBUS) {
+        FILE *file = tmpfile(); /* A page behind the end of a mapped file. */
+        assert(file);
+        volatile char *page = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fileno(file), 0);
+        assert(page != MAP_FAILED);
+        (void)*page;
+    }
+#if defined(__x86_64__)
+    if (sig == SIGFPE)
+        __asm__ volatile("xorl %%ecx, %%ecx\n\tdivl %%ecx" ::: "eax", "ecx", "edx", "cc");
+#endif
+#ifdef TEAPOT_EXPERIMENTAL_AARCH64_BTI
+    if (sig == SIGTRAP)
+        __asm__ volatile("brk #0");
+#endif
+}
+
+static int disposition_child(int sig, teapot_signal_function setting, bool inherited, int part) {
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        const struct rlimit limit = {0, 0};
+        assert(setrlimit(RLIMIT_CORE, &limit) == 0);
+        alarm(10); /* An ignored fault must not repeat forever. */
+        if (inherited) {
+            signal(sig, setting);
+            setup_signal_handler();
+        } else {
+            setup_signal_handler();
+            assert(signal__teapot_wrapper__(sig, setting) != SIG_ERR);
+        }
+        struct sigaction kernel, program;
+        assert(sigaction(sig, NULL, &kernel) == 0);
+        assert(kernel.sa_sigaction == signal_handler);
+        assert(sigaction__teapot_wrapper__(sig, NULL, &program) == 0);
+        assert(program.sa_handler == setting && !(program.sa_flags & SA_SIGINFO));
+        if (part == 0) { /* Somebody sends the signal. */
+            int output[2];
+            char byte;
+            assert(pipe2(output, O_NONBLOCK) == 0 && dup2(output[1], STDERR_FILENO) >= 0);
+            for (checkpoint_cnt = 0; checkpoint_cnt < 2; ++checkpoint_cnt) {
+                assert(raise(sig) == 0);
+                assert(kill(getpid(), sig) == 0);
+                assert(sigqueue(getpid(), sig, (union sigval){0}) == 0);
+            }
+            assert(setting == SIG_IGN && (kernel.sa_flags & SA_RESTART));
+            if (read(output[0], &byte, 1) != -1 || errno != EAGAIN) _exit(20); /* No message either. */
+            _exit(0);
+        }
+        if (part == 1) { /* A fault on a wrong path. */
+            sigset_t mask;
+            sigemptyset(&mask);
+            sigaddset(&mask, SIGINT);
+            assert(sigprocmask(SIG_SETMASK, &mask, NULL) == 0);
+            expect_redirect = true;
+            checkpoint_cnt = 1;
+        }
+        cause_fault(sig);
+        _exit(22);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child);
+    return status;
+}
+
+/* The kernel keeps the runtime's handler whatever the program asks for. The
+ * program sees its own setting, and outside a wrong path its effect. */
+static void check_dispositions(void) {
+    const int signals[] = {SIGSEGV, SIGILL, SIGBUS, SIGFPE,
+#ifdef TEAPOT_EXPERIMENTAL_AARCH64_BTI
+        SIGTRAP,
+#endif
+    };
+    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i)
+        for (int ignore = 0; ignore <= 1; ++ignore)
+            for (int inherited = 0; inherited <= 1; ++inherited) {
+                const int sig = signals[i];
+                const teapot_signal_function setting = ignore ? SIG_IGN : SIG_DFL;
+                int status = disposition_child(sig, setting, inherited, 0);
+                if (ignore) assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+                else assert(WIFSIGNALED(status) && WTERMSIG(status) == sig);
+                status = disposition_child(sig, setting, inherited, 1);
+#if !defined(__x86_64__)
+                if (sig == SIGFPE) { /* Divisions do not trap. */
+                    assert(WIFEXITED(status) && WEXITSTATUS(status) == 22);
+                    continue;
+                }
+#endif
+                int expected = 0;
+#ifdef TEAPOT_RISCV_LP64_PURE
+                if (sig == SIGILL) expected = LIBCHECKPOINT_RISCV_PURE_SIGILL_EXIT_STATUS;
+#endif
+                assert(WIFEXITED(status) && WEXITSTATUS(status) == expected);
+                /* Outside a wrong path, the kernel kills even if the fault is ignored. */
+                status = disposition_child(sig, setting, inherited, 2);
+                assert(WIFSIGNALED(status) && WTERMSIG(status) == sig);
+            }
+}
+
 static void usr1_handler(int sig) {
     assert(sig == SIGUSR1);
     ++application_calls;
@@ -437,6 +545,8 @@ int main(int argc, char **argv) {
         check_signal_return();
     else if (strcmp(argv[1], "registration") == 0)
         check_post_setup_registration();
+    else if (strcmp(argv[1], "dispositions") == 0)
+        check_dispositions();
     else if (strcmp(argv[1], "unmanaged") == 0)
         check_unmanaged_signal();
     else if (strcmp(argv[1], "user-faults") == 0)

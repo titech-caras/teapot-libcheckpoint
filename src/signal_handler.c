@@ -65,17 +65,23 @@ static struct saved_signal_action *saved_action_for_signal(int sig) {
     return sig > 0 && sig < NSIG ? &saved_signal_actions[sig] : NULL;
 }
 
-static bool signal_can_refault(int sig, const siginfo_t *info) {
+/* The signals of faults, which end a wrong path. The kernel always has the
+ * runtime's handler for them, also when the program asks for SIG_DFL or
+ * SIG_IGN; outside a wrong path, signal_handler gives them that effect. */
+static bool is_fault_signal(int sig) {
     switch (sig) {
     case SIGSEGV: case SIGILL: case SIGFPE: case SIGBUS:
 #ifdef TEAPOT_EXPERIMENTAL_AARCH64_BTI
     case SIGTRAP:
 #endif
-        break;
+        return true;
     default:
         return false;
     }
-    if (!info || info->si_code <= 0)
+}
+
+static bool signal_can_refault(int sig, const siginfo_t *info) {
+    if (!is_fault_signal(sig) || !info || info->si_code <= 0)
         return false;
     /* These positive-code reports are asynchronous: returning need not
      * execute the instruction that caused them again. */
@@ -128,10 +134,10 @@ static void invoke_saved_signal_action(int sig, siginfo_t *info, void *ucontext)
     struct sigaction snapshot;
     copy_signal_action(&snapshot, saved && saved->valid ? &saved->action : &default_action);
     const struct sigaction *action = &snapshot;
-    if (action->sa_handler == SIG_IGN) {
-        return;
-    } else if (action->sa_handler == SIG_DFL) {
-        sigaction(sig, action, NULL);
+    /* An ignored signal gets here only as a fault of the program, for which
+     * the kernel takes the default action, too. */
+    if (action->sa_handler == SIG_DFL || action->sa_handler == SIG_IGN) {
+        sigaction(sig, &default_action, NULL);
         // A precise hardware fault repeats at the original instruction after
         // sigreturn, preserving its code and address for the core/tracer.
         // Re-raise only signals that would not naturally occur again.
@@ -345,6 +351,8 @@ void signal_handler(int sig, siginfo_t *info, void *ucontext) {
         defer_signal(sig, info, ucontext);
         return;
     }
+    if (!kernel_fault && saved && saved->valid && saved->action.sa_handler == SIG_IGN)
+        return;
 
 #ifdef TEAPOT_RISCV_LP64_PURE
     /* C1: a synchronous illegal instruction violates the reviewed PURE proof.
@@ -403,17 +411,20 @@ void signal_handler(int sig, siginfo_t *info, void *ucontext) {
          * The interrupted code may hold stdio/locale locks; preserve errno. */
         static const char message[] = "Teapot: forwarding application signal\n";
         int interrupted_errno = errno;
-        if (sig == SIGSEGV || sig == SIGILL || sig == SIGFPE || sig == SIGBUS
-#ifdef TEAPOT_EXPERIMENTAL_AARCH64_BTI
-                || sig == SIGTRAP
-#endif
-        )
+        if (is_fault_signal(sig))
             (void)write(STDERR_FILENO, message, sizeof(message) - 1);
         errno = interrupted_errno;
         if (has_handler)
             assert(!teapot_signal_runtime_busy(ucontext));
         invoke_saved_signal_action(sig, info, ucontext);
     }
+}
+
+/* The flags of the program that the kernel applies, not the runtime. An
+ * ignored signal must not end a system call. */
+static int kernel_action_flags(const struct sigaction *program) {
+    return (program->sa_flags & (SA_RESTART | SA_NOCLDSTOP | SA_NOCLDWAIT)) |
+           (program->sa_handler == SIG_IGN ? SA_RESTART : 0);
 }
 
 static void install_signal_handler(int sig, const struct sigaction *action) {
@@ -429,7 +440,7 @@ static void install_signal_handler(int sig, const struct sigaction *action) {
         saved->valid = true;
     }
     struct sigaction runtime_action = *action;
-    runtime_action.sa_flags |= saved->action.sa_flags & (SA_RESTART | SA_NOCLDSTOP | SA_NOCLDWAIT);
+    runtime_action.sa_flags |= kernel_action_flags(&saved->action);
     if (sigaction(sig, &runtime_action, NULL) != 0) {
         perror("sigaction");
         abort();
@@ -456,12 +467,12 @@ int sigaction__teapot_wrapper__(int sig, const struct sigaction *action,
         const struct sigaction next_action = *action;
         struct sigaction runtime_action = {
             .sa_sigaction = signal_handler,
-            .sa_flags = SA_ONSTACK | SA_SIGINFO |
-                (action->sa_flags & (SA_RESTART | SA_NOCLDSTOP | SA_NOCLDWAIT))
+            .sa_flags = SA_ONSTACK | SA_SIGINFO | kernel_action_flags(&next_action)
         };
         sigfillset(&runtime_action.sa_mask);
-        result = sigaction(sig, action->sa_handler == SIG_DFL || action->sa_handler == SIG_IGN
-                               ? &next_action : &runtime_action, NULL);
+        const bool kernel_does_it = !is_fault_signal(sig) &&
+            (next_action.sa_handler == SIG_DFL || next_action.sa_handler == SIG_IGN);
+        result = sigaction(sig, kernel_does_it ? &next_action : &runtime_action, NULL);
         if (result == 0) {
             copy_signal_action(&saved->action, &next_action);
             saved->valid = true;
