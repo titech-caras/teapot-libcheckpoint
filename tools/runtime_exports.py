@@ -1,6 +1,7 @@
 """Checked-in, archive-derived runtime names and fail-closed export coverage.
 
-This stdlib-only file and its JSON manifest are mirrored in libcheckpoint/tools.
+This file and its JSON manifest belong to the runtime; it needs only the standard
+library. In Teapot, teapot/runtime_exports.py and .json are links to them.
 The manifest is a conservative union across supported ISAs and runtime modes,
 not a list of the imports the current emitter happens to use. Hidden and weak
 global definitions own their names too. Undefined archive references do not.

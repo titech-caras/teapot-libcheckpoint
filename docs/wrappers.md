@@ -41,6 +41,6 @@ The library needs glibc: the wrapper of `fgets` uses a function that only glibc 
 ## Adding a wrapper
 
 1. Define it with `DIFT_WRAPPER(name, result type, parameters...)` in a file of `src/dift_wrappers/`. `dift_support.h` has the functions for labels of memory and the labels of the argument and result registers. Set the label of the result after the call.
-2. Add `name__dift_wrapper__` to `tools/runtime_exports.json`, and copy the file to `teapot/runtime_exports.json` in Teapot. From then on, Teapot sends the calls to the wrapper.
+2. Add `name__dift_wrapper__` to `tools/runtime_exports.json`. A Teapot with this version of the runtime as its submodule sends the calls to the wrapper.
 3. Add `fun:name=custom` to `teapot/dfsan/teapot_abilist.txt` in Teapot, unless LLVM's `done_abilist.txt` has it. A test compares the lists with the wrappers.
 4. If the result now gets another label than before, change the rule number, see [contract.md](contract.md#changing-something).

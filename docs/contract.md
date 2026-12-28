@@ -41,7 +41,7 @@ Teapot refuses a runtime whose `abi` differs from what it emits, and names each 
 - A shared number: change it here and in Teapot (`teapot/configs/runtime.py`, `teapot/configs/slots.py`). A new key goes into `cmake/RuntimeContract.cmake` and into `expected_abi` in `teapot/runtime_contract.py`.
 - A convention that is not a number, for example which registers a report call may change, or how a checkpoint is entered: raise `LIBCHECKPOINT_CONTRACT_VERSION` here and `RUNTIME_CONTRACT_VERSION` in Teapot.
 - The rules for labels of library calls: raise `LIBCHECKPOINT_LIBRARY_LABEL_RULES` here and `dift.library_label_rules` in Teapot.
-- A new global symbol of the archive: add it to `tools/runtime_exports.json` and copy the file to `teapot/runtime_exports.json`. Teapot refuses programs that define one of these names.
+- A new global symbol of the archive: add it to `tools/runtime_exports.json`. Teapot reads this file from its submodule and refuses programs that define one of these names.
 
 `include/runtime_contract.h` describes the records.
 
