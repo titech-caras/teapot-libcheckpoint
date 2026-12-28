@@ -28,6 +28,7 @@ All handlers run on a stack of the runtime. It has room for the kernel's frame a
 - If the program ignores one of the runtime's own signals and somebody sends it, system calls that the kernel never restarts, such as `poll` and `nanosleep`, return early.
 - If the program ignores or blocks one of these signals and then replaces itself with `exec`, the new program starts with `SIG_DFL` and with the signal unblocked.
 - `sigpending`, `sigwait`, `signalfd` and the masks of `sigsuspend`, `pselect` and `ppoll` do not know of a blocked signal that the runtime keeps. The old calls `sighold`, `sigblock` and `sigsetmask` still block in the kernel.
+- If a handler leaves with `longjmp` instead of `siglongjmp`, the runtime's own signals that only this handler had blocked are unblocked again. The kernel would keep them blocked.
 - If the program has a handler for one of these signals, somebody sends the signal while a wrong path runs, and the path then faults with the same signal, the kernel ends the program.
 - `sigaction` calls inside the C library, ASan or a library that is not rewritten do not pass through the runtime and can replace its handler.
 - A handler that needs more than 64 KiB of stack is not supported, and neither is `siginterrupt`.
