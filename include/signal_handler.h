@@ -26,3 +26,5 @@ teapot_signal_function bsd_signal__teapot_wrapper__(int sig, teapot_signal_funct
 teapot_signal_function ssignal__teapot_wrapper__(int sig, teapot_signal_function handler);
 teapot_signal_function sigset__teapot_wrapper__(int sig, teapot_signal_function handler);
 int sigaltstack__teapot_wrapper__(const stack_t *stack, stack_t *old_stack);
+int sigprocmask__teapot_wrapper__(int how, const sigset_t *set, sigset_t *old_set);
+int pthread_sigmask__teapot_wrapper__(int how, const sigset_t *set, sigset_t *old_set);

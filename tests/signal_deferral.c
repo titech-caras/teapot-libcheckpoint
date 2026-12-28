@@ -91,7 +91,7 @@ static void on_user(int sig, siginfo_t *info, void *context) {
     assert(checkpoint_cnt == 0 && !in_restore_memlog);
     assert(mode == 4 || info->si_pid == getpid());
     sigset_t mask;
-    assert(sigprocmask(SIG_SETMASK, NULL, &mask) == 0);
+    assert(sigprocmask__teapot_wrapper__(SIG_SETMASK, NULL, &mask) == 0);
     if (mode == 1) {
         assert(sigismember(&mask, SIGINT) == 1);
         assert(sigismember(&mask, SIGWINCH) == 1);

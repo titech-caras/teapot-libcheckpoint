@@ -46,37 +46,93 @@ struct saved_signal_action {
 static struct saved_signal_action saved_signal_actions[NSIG] LIBCHECKPOINT_PROTECTED_SECTION;
 LIBCHECKPOINT_ASSERT_PROTECTED(saved_signal_actions);
 
-/* saved_signal_actions is poisoned like the rest of the protected state, and a
- * struct assignment may become a call to memcpy (unoptimized builds, or copies
- * above a compiler's inline limit), which ASan intercepts and checks. Copy
- * whole words through volatile accesses instead, as the checkpoint restore does
- * for the protected tag storage. */
-static void copy_signal_action(struct sigaction *dst, const struct sigaction *src) {
-    typedef uint64_t action_word_t __attribute__((may_alias));
-    _Static_assert(sizeof(struct sigaction) % sizeof(action_word_t) == 0, "whole sigaction words");
-    _Static_assert(_Alignof(struct sigaction) % _Alignof(action_word_t) == 0, "aligned sigaction words");
-    volatile action_word_t *to = (volatile action_word_t *)dst;
-    const volatile action_word_t *from = (const volatile action_word_t *)src;
-    for (size_t i = 0; i < sizeof(struct sigaction) / sizeof(action_word_t); i++)
+/* The saved actions and signals are poisoned like the rest of the protected
+ * state, and a struct assignment may become a call to memcpy (unoptimized
+ * builds, or copies above a compiler's inline limit), which ASan intercepts and
+ * checks. Copy whole words through volatile accesses instead, as the checkpoint
+ * restore does for the protected tag storage. */
+static void copy_words(void *dst, const void *src, size_t size) {
+    typedef uint64_t word_t __attribute__((may_alias));
+    volatile word_t *to = dst;
+    const volatile word_t *from = src;
+    for (size_t i = 0; i < size / sizeof(word_t); i++)
         to[i] = from[i];
+}
+
+static void copy_signal_action(struct sigaction *dst, const struct sigaction *src) {
+    _Static_assert(sizeof(struct sigaction) % 8 == 0 && _Alignof(struct sigaction) % 8 == 0, "sigaction words");
+    copy_words(dst, src, sizeof(*dst));
 }
 
 static struct saved_signal_action *saved_action_for_signal(int sig) {
     return sig > 0 && sig < NSIG ? &saved_signal_actions[sig] : NULL;
 }
 
+#define SIGNAL_BIT(sig) (UINT64_C(1) << ((sig) - 1))
+
 /* The signals of faults, which end a wrong path. The kernel always has the
  * runtime's handler for them, also when the program asks for SIG_DFL or
- * SIG_IGN; outside a wrong path, signal_handler gives them that effect. */
-static bool is_fault_signal(int sig) {
-    switch (sig) {
-    case SIGSEGV: case SIGILL: case SIGFPE: case SIGBUS:
+ * SIG_IGN, and never blocks them, also when the program does; outside a wrong
+ * path, signal_handler gives them that effect. */
+static const uint64_t fault_signals = SIGNAL_BIT(SIGSEGV) | SIGNAL_BIT(SIGILL) |
 #ifdef TEAPOT_EXPERIMENTAL_AARCH64_BTI
-    case SIGTRAP:
+    SIGNAL_BIT(SIGTRAP) |
 #endif
-        return true;
-    default:
-        return false;
+    SIGNAL_BIT(SIGFPE) | SIGNAL_BIT(SIGBUS);
+
+static bool is_fault_signal(int sig) {
+    return saved_action_for_signal(sig) && (fault_signals & SIGNAL_BIT(sig));
+}
+
+/* The fault signals that the program's mask blocks, and those that only the
+ * handler that runs now adds to it. */
+static uint64_t blocked_by_program LIBCHECKPOINT_PROTECTED_SECTION;
+static uint64_t blocked_by_handler LIBCHECKPOINT_PROTECTED_SECTION;
+/* Fault signals that somebody sent while the program blocked them. */
+static uint64_t held_signals LIBCHECKPOINT_PROTECTED_SECTION;
+static siginfo_t held_signal_info[SIGSEGV + 1] LIBCHECKPOINT_PROTECTED_SECTION;
+LIBCHECKPOINT_ASSERT_PROTECTED(blocked_by_program);
+LIBCHECKPOINT_ASSERT_PROTECTED(blocked_by_handler);
+LIBCHECKPOINT_ASSERT_PROTECTED(held_signals);
+LIBCHECKPOINT_ASSERT_PROTECTED(held_signal_info);
+
+/* Written once at setup and never read during simulation, so it may stay
+ * outside the protected section. File scope gives it the same symbol name with
+ * every compiler, for the protected-globals test. */
+static stack_t signal_stack;
+
+/* Not for use during simulation. Handlers run on signal_stack; code elsewhere
+ * means that the last one is over, also if it left with siglongjmp. */
+static uint64_t blocked_faults(uintptr_t sp) {
+    if (sp - (uintptr_t)signal_stack.ss_sp >= signal_stack.ss_size)
+        blocked_by_handler = 0;
+    return blocked_by_program | blocked_by_handler;
+}
+
+static void queue_signal(int sig, siginfo_t *info) {
+    int result = syscall(SYS_rt_tgsigqueueinfo, getpid(), syscall(SYS_gettid), sig, info);
+    assert(result == 0);
+}
+
+/* As in the kernel, only the first of several equal signals waits. */
+static void hold_signal(int sig, const siginfo_t *info) {
+    _Static_assert(sizeof(siginfo_t) % 8 == 0 && _Alignof(siginfo_t) % 8 == 0, "siginfo words");
+    if (held_signals & SIGNAL_BIT(sig))
+        return;
+    copy_words(&held_signal_info[sig], info, sizeof(*info));
+    held_signals |= SIGNAL_BIT(sig);
+}
+
+/* Called while the kernel blocks all signals: the ones queued here arrive when
+ * the caller gives the kernel the next mask. */
+static void release_held_signals(void) {
+    for (int sig = 1; sig <= SIGSEGV; ++sig) {
+        if (!(held_signals & ~(blocked_by_program | blocked_by_handler) & SIGNAL_BIT(sig)))
+            continue;
+        siginfo_t info;
+        copy_words(&info, &held_signal_info[sig], sizeof(info));
+        held_signals &= ~SIGNAL_BIT(sig);
+        queue_signal(sig, &info);
     }
 }
 
@@ -127,15 +183,27 @@ static void exchange_forwarded_slots(uint64_t *saved, bool restore) {
     if (restore) *target = *saved; else *saved = *target;
 }
 
+static uintptr_t signal_stack_pointer(void *context) {
+    ucontext_t *uc = context;
+#if defined(__x86_64__)
+    return uc->uc_mcontext.gregs[REG_RSP];
+#elif defined(__aarch64__)
+    return uc->uc_mcontext.sp;
+#else
+    return uc->uc_mcontext.__gregs[2];
+#endif
+}
+
 static void invoke_saved_signal_action(int sig, siginfo_t *info, void *ucontext) {
     struct saved_signal_action *saved = saved_action_for_signal(sig);
     const struct sigaction default_action = { .sa_handler = SIG_DFL };
     // A handler may replace itself. Snapshot its disposition before calling it.
     struct sigaction snapshot;
-    copy_signal_action(&snapshot, saved && saved->valid ? &saved->action : &default_action);
+    const bool blocked = blocked_faults(signal_stack_pointer(ucontext)) & SIGNAL_BIT(sig);
+    copy_signal_action(&snapshot, saved && saved->valid && !blocked ? &saved->action : &default_action);
     const struct sigaction *action = &snapshot;
-    /* An ignored signal gets here only as a fault of the program, for which
-     * the kernel takes the default action, too. */
+    /* An ignored or blocked signal gets here only as a fault of the program,
+     * for which the kernel takes the default action, too. */
     if (action->sa_handler == SIG_DFL || action->sa_handler == SIG_IGN) {
         sigaction(sig, &default_action, NULL);
         // A precise hardware fault repeats at the original instruction after
@@ -149,11 +217,12 @@ static void invoke_saved_signal_action(int sig, siginfo_t *info, void *ucontext)
         // Teapot blocks all signals while editing the fault context, but an
         // application handler must observe its own mask and NODEFER contract.
         sigset_t mask = ((ucontext_t *)ucontext)->uc_sigmask, previous;
-        for (int number = 1; number < NSIG; ++number)
-            if (sigismember(&action->sa_mask, number) == 1)
-                sigaddset(&mask, number);
+        mask.__val[0] |= action->sa_mask.__val[0];
         if (!(action->sa_flags & SA_NODEFER))
-            sigaddset(&mask, sig);
+            mask.__val[0] |= SIGNAL_BIT(sig);
+        const uint64_t outer_program = blocked_by_program, outer_handler = blocked_by_handler;
+        blocked_by_handler |= mask.__val[0] & fault_signals;
+        mask.__val[0] &= ~fault_signals;
 #ifndef DISABLE_DIFT_RUNTIME
         /* sigreturn restores the interrupted registers, but not their shadow.
          * Keep a per-handler snapshot while signals are blocked, including a
@@ -193,6 +262,9 @@ static void invoke_saved_signal_action(int sig, siginfo_t *info, void *ucontext)
         }
         *pending = saved_pending;
 #endif
+        blocked_by_program = outer_program;
+        blocked_by_handler = outer_handler;
+        release_held_signals();
     }
 }
 
@@ -230,17 +302,6 @@ static bool pc_in(uintptr_t pc, const void *start, const void *end) {
     return pc >= (uintptr_t)start && pc < (uintptr_t)end;
 }
 
-static uintptr_t signal_stack_pointer(void *context) {
-    ucontext_t *uc = context;
-#if defined(__x86_64__)
-    return uc->uc_mcontext.gregs[REG_RSP];
-#elif defined(__aarch64__)
-    return uc->uc_mcontext.sp;
-#else
-    return uc->uc_mcontext.__gregs[2];
-#endif
-}
-
 bool teapot_signal_runtime_busy(void *context) {
     uintptr_t pc = *signal_program_counter(context);
     uintptr_t sp = signal_stack_pointer(context);
@@ -264,7 +325,7 @@ static void defer_signal(int sig, siginfo_t *info, void *context) {
     int interrupted_errno = errno;
     ucontext_t *uc = context;
     uintptr_t *pc = signal_program_counter(context);
-    uint64_t bit = UINT64_C(1) << (sig - 1);
+    uint64_t bit = SIGNAL_BIT(sig);
     if (sigismember(&uc->uc_sigmask, sig) != 1) {
         sigaddset(&uc->uc_sigmask, sig);
         if (pc_in(*pc, teapot_signal_resume_mask_ready, teapot_signal_resume_unblocked)) {
@@ -277,8 +338,7 @@ static void defer_signal(int sig, siginfo_t *info, void *context) {
                 *pc = (uintptr_t)teapot_signal_resume_mask_load;
         }
     }
-    int result = syscall(SYS_rt_tgsigqueueinfo, getpid(), syscall(SYS_gettid), sig, info);
-    assert(result == 0);
+    queue_signal(sig, info);
 
     if (checkpoint_cnt == 0) {
         if (pc_in(*pc, __start_teapot_checkpoint, __stop_teapot_checkpoint)) {
@@ -347,12 +407,20 @@ void signal_handler(int sig, siginfo_t *info, void *ucontext) {
     struct saved_signal_action *saved = saved_action_for_signal(sig);
     bool has_handler = saved && saved->valid && saved->action.sa_handler != SIG_DFL &&
                        saved->action.sa_handler != SIG_IGN;
-    if (!kernel_fault && has_handler && teapot_signal_runtime_busy(ucontext)) {
-        defer_signal(sig, info, ucontext);
-        return;
+    if (!kernel_fault) {
+        const bool busy = teapot_signal_runtime_busy(ucontext);
+        const uint64_t blocked = busy ? blocked_by_program : blocked_faults(signal_stack_pointer(ucontext));
+        if (blocked & SIGNAL_BIT(sig)) {
+            hold_signal(sig, info);
+            return;
+        }
+        if (busy && has_handler) {
+            defer_signal(sig, info, ucontext);
+            return;
+        }
+        if (saved && saved->valid && saved->action.sa_handler == SIG_IGN)
+            return;
     }
-    if (!kernel_fault && saved && saved->valid && saved->action.sa_handler == SIG_IGN)
-        return;
 
 #ifdef TEAPOT_RISCV_LP64_PURE
     /* A real illegal instruction on a wrong path means that code for a CPU
@@ -483,6 +551,37 @@ int sigaction__teapot_wrapper__(int sig, const struct sigaction *action,
     return result;
 }
 
+int sigprocmask__teapot_wrapper__(int how, const sigset_t *set, sigset_t *old_set) {
+    const uint64_t change = set ? set->__val[0] : 0;
+    if (set && how != SIG_BLOCK && how != SIG_UNBLOCK && how != SIG_SETMASK) {
+        errno = EINVAL;
+        return -1;
+    }
+    sigset_t all, mask;
+    sigfillset(&all);
+    if (sigprocmask(SIG_BLOCK, &all, &mask) != 0)
+        return -1;
+    /* The program's mask: the kernel's and the fault signals. */
+    uint64_t blocked = mask.__val[0] | blocked_faults((uintptr_t)__builtin_frame_address(0));
+    if (old_set)
+        old_set->__val[0] = blocked;
+    if (set) {
+        blocked = how == SIG_SETMASK ? change : how == SIG_BLOCK ? blocked | change : blocked & ~change;
+        blocked_by_handler &= blocked;
+    }
+    blocked_by_program = blocked & fault_signals & ~blocked_by_handler;
+    release_held_signals();
+    mask.__val[0] = blocked & ~fault_signals;
+    return sigprocmask(SIG_SETMASK, &mask, NULL);
+}
+
+int pthread_sigmask__teapot_wrapper__(int how, const sigset_t *set, sigset_t *old_set) {
+    const int saved_errno = errno;
+    const int result = sigprocmask__teapot_wrapper__(how, set, old_set) == 0 ? 0 : errno;
+    errno = saved_errno;
+    return result;
+}
+
 teapot_signal_function signal__teapot_wrapper__(int sig, teapot_signal_function handler) {
     if (handler == SIG_ERR) {
         errno = EINVAL;
@@ -543,7 +642,7 @@ teapot_signal_function sigset__teapot_wrapper__(int sig, teapot_signal_function 
     if (sigaddset(&set, sig) != 0)
         return SIG_ERR;
     if (handler == SIG_HOLD) {
-        if (sigprocmask(SIG_BLOCK, &set, &previous_mask) != 0)
+        if (sigprocmask__teapot_wrapper__(SIG_BLOCK, &set, &previous_mask) != 0)
             return SIG_ERR;
         if (sigismember(&previous_mask, sig) == 1)
             return SIG_HOLD;
@@ -559,15 +658,10 @@ teapot_signal_function sigset__teapot_wrapper__(int sig, teapot_signal_function 
     sigemptyset(&action.sa_mask);
     if (sigaction__teapot_wrapper__(sig, &action, &previous) != 0)
         return SIG_ERR;
-    if (sigprocmask(SIG_UNBLOCK, &set, &previous_mask) != 0)
+    if (sigprocmask__teapot_wrapper__(SIG_UNBLOCK, &set, &previous_mask) != 0)
         return SIG_ERR;
     return sigismember(&previous_mask, sig) == 1 ? SIG_HOLD : previous.sa_handler;
 }
-
-/* Written once at setup and never read during simulation, so it may stay
- * outside the protected section. File scope gives it the same symbol name with
- * every compiler, for the protected-globals test. */
-static stack_t signal_stack;
 
 void setup_signal_handler() {
     // The kernel's frame (including extended CPU state) and the handler's
@@ -626,7 +720,10 @@ void setup_signal_handler() {
 #ifdef TEAPOT_EXPERIMENTAL_AARCH64_BTI
     install_signal_handler(SIGTRAP, &sa);
 #endif
-
+    /* The mask that the program was started with may block them. */
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask__teapot_wrapper__(SIG_BLOCK, &none, NULL);
 }
 
 /* The application's own alternate stack, as sigaltstack reports it back.

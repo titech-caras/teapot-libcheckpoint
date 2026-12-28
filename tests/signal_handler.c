@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -310,6 +311,13 @@ static void check_user_fault_signals(void) {
     }
 }
 
+static const int fault_signal_numbers[] = {SIGSEGV, SIGILL, SIGBUS, SIGFPE,
+#ifdef TEAPOT_EXPERIMENTAL_AARCH64_BTI
+    SIGTRAP,
+#endif
+};
+#define FAULT_SIGNALS (sizeof(fault_signal_numbers) / sizeof(fault_signal_numbers[0]))
+
 /* A real fault of the kind, not a raise(). Returns if this CPU has none. */
 static void cause_fault(int sig) {
     if (sig == SIGSEGV)
@@ -384,15 +392,10 @@ static int disposition_child(int sig, teapot_signal_function setting, bool inher
 /* The kernel keeps the runtime's handler whatever the program asks for. The
  * program sees its own setting, and outside a wrong path its effect. */
 static void check_dispositions(void) {
-    const int signals[] = {SIGSEGV, SIGILL, SIGBUS, SIGFPE,
-#ifdef TEAPOT_EXPERIMENTAL_AARCH64_BTI
-        SIGTRAP,
-#endif
-    };
-    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i)
+    for (size_t i = 0; i < FAULT_SIGNALS; ++i)
         for (int ignore = 0; ignore <= 1; ++ignore)
             for (int inherited = 0; inherited <= 1; ++inherited) {
-                const int sig = signals[i];
+                const int sig = fault_signal_numbers[i];
                 const teapot_signal_function setting = ignore ? SIG_IGN : SIG_DFL;
                 int status = disposition_child(sig, setting, inherited, 0);
                 if (ignore) assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
@@ -413,6 +416,143 @@ static void check_dispositions(void) {
                 status = disposition_child(sig, setting, inherited, 2);
                 assert(WIFSIGNALED(status) && WTERMSIG(status) == sig);
             }
+}
+
+/* The program sees the mask that it set, the kernel never blocks a fault. */
+static void expect_all_blocked(void) {
+    sigset_t kernel, program;
+    assert(sigprocmask(SIG_SETMASK, NULL, &kernel) == 0);
+    assert(sigprocmask__teapot_wrapper__(SIG_SETMASK, NULL, &program) == 0);
+    assert(sigismember(&kernel, SIGINT) == 1 && sigismember(&program, SIGINT) == 1);
+    for (size_t i = 0; i < FAULT_SIGNALS; ++i)
+        assert(sigismember(&kernel, fault_signal_numbers[i]) == 0 &&
+               sigismember(&program, fault_signal_numbers[i]) == 1);
+}
+
+static void fault_on_wrong_path(void) {
+    expect_all_blocked();
+    expect_redirect = true;
+    checkpoint_cnt = 1;
+    cause_fault(SIGSEGV);
+    _exit(22);
+}
+
+static void full_mask_handler(int sig) {
+    expect_all_blocked();
+    if (sig == SIGUSR2)
+        fault_on_wrong_path();
+    ++application_calls;
+    if (application_calls == 1) { /* Waits until this handler returns. */
+        assert(raise(SIGILL) == 0);
+        assert(application_calls == 1);
+    }
+}
+
+static sigjmp_buf outside_handler;
+static void leaving_handler(int sig) {
+    assert(sig == SIGSEGV);
+    ++application_calls;
+    siglongjmp(outside_handler, 1);
+}
+
+static void mask_child(int part) {
+    sigset_t all, none, set;
+    sigfillset(&all);
+    sigemptyset(&none);
+    struct sigaction action = {.sa_handler = full_mask_handler, .sa_mask = all};
+    if (part == 0) { /* The program starts with all signals blocked. */
+        assert(sigprocmask(SIG_SETMASK, &all, NULL) == 0);
+        setup_signal_handler();
+        fault_on_wrong_path();
+    }
+    setup_signal_handler();
+    if (part == 1) { /* It blocks them itself. */
+        assert(sigprocmask__teapot_wrapper__(SIG_BLOCK, &all, &set) == 0);
+        assert(sigismember(&set, SIGSEGV) == 0 && sigismember(&set, SIGINT) == 0);
+        fault_on_wrong_path();
+    }
+    if (part == 2) { /* A handler blocks them. */
+        assert(sigaction__teapot_wrapper__(SIGUSR2, &action, NULL) == 0);
+        raise(SIGUSR2);
+    }
+    if (part == 3) { /* The kernel kills for a blocked fault of the program. */
+        assert(signal__teapot_wrapper__(SIGSEGV, leaving_handler) != SIG_ERR);
+        assert(pthread_sigmask__teapot_wrapper__(SIG_SETMASK, &all, NULL) == 0);
+        cause_fault(SIGSEGV);
+    }
+    _exit(23);
+}
+
+static void check_masks(void) {
+    for (int part = 0; part <= 3; ++part) {
+        pid_t child = fork();
+        assert(child >= 0);
+        if (child == 0) {
+            const struct rlimit limit = {0, 0};
+            assert(setrlimit(RLIMIT_CORE, &limit) == 0);
+            mask_child(part);
+        }
+        int status;
+        assert(waitpid(child, &status, 0) == child);
+        if (part == 3) assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+        else assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+
+    setup_signal_handler();
+    sigset_t all, none, one, old;
+    sigfillset(&all);
+    sigemptyset(&none);
+    errno = 0;
+    assert(sigprocmask__teapot_wrapper__(12345, &all, NULL) == -1 && errno == EINVAL);
+    errno = 0;
+    assert(pthread_sigmask__teapot_wrapper__(12345, &all, NULL) == EINVAL && errno == 0);
+
+    /* A sent signal waits for as long as the program blocks it, also when it
+     * arrives on a wrong path, and then comes with its own information. */
+    for (size_t i = 0; i < FAULT_SIGNALS; ++i) {
+        const int sig = fault_signal_numbers[i];
+        struct sigaction action = {.sa_sigaction = user_fault_handler, .sa_flags = SA_SIGINFO};
+        assert(sigaction__teapot_wrapper__(sig, &action, NULL) == 0);
+        sigemptyset(&one);
+        sigaddset(&one, sig);
+        for (checkpoint_cnt = 0; checkpoint_cnt < 2; ++checkpoint_cnt) {
+            const sig_atomic_t before = application_calls;
+            assert(sigprocmask__teapot_wrapper__(SIG_SETMASK, &all, NULL) == 0);
+            assert(sigqueue(getpid(), sig, (union sigval){.sival_int = 1234}) == 0);
+            assert(raise(sig) == 0); /* The kernel keeps only the first, too. */
+            expect_all_blocked();
+            const uint64_t depth = checkpoint_cnt;
+            checkpoint_cnt = 0; /* The wrong path has ended. */
+            assert(application_calls == before);
+            expected_signal_code = SI_QUEUE;
+            assert(sigprocmask__teapot_wrapper__(SIG_UNBLOCK, &one, &old) == 0);
+            assert(application_calls == before + 1 && sigismember(&old, sig) == 1);
+            assert(sigprocmask__teapot_wrapper__(SIG_SETMASK, &none, &old) == 0);
+            assert(application_calls == before + 1);
+            assert(sigismember(&old, sig) == 0 && sigismember(&old, SIGINT) == 1);
+            checkpoint_cnt = depth;
+        }
+        checkpoint_cnt = 0;
+    }
+
+    /* The mask of a handler ends with the handler. */
+    struct sigaction action = {.sa_handler = full_mask_handler, .sa_mask = all};
+    assert(sigaction__teapot_wrapper__(SIGSEGV, &action, NULL) == 0);
+    assert(sigaction__teapot_wrapper__(SIGILL, &action, NULL) == 0);
+    application_calls = 0;
+    assert(raise(SIGSEGV) == 0);
+    assert(application_calls == 2);
+    assert(sigprocmask__teapot_wrapper__(SIG_SETMASK, NULL, &old) == 0);
+    assert(sigismember(&old, SIGSEGV) == 0 && sigismember(&old, SIGINT) == 0);
+
+    /* Also if it leaves with siglongjmp: the next fault gets there again. */
+    application_calls = 0;
+    assert(signal__teapot_wrapper__(SIGSEGV, leaving_handler) == full_mask_handler);
+    if (sigsetjmp(outside_handler, 1) < 1 || application_calls < 3)
+        cause_fault(SIGSEGV);
+    assert(application_calls == 3);
+    assert(sigprocmask__teapot_wrapper__(SIG_SETMASK, NULL, &old) == 0);
+    assert(sigismember(&old, SIGSEGV) == 0);
 }
 
 static void usr1_handler(int sig) {
@@ -547,6 +687,8 @@ int main(int argc, char **argv) {
         check_post_setup_registration();
     else if (strcmp(argv[1], "dispositions") == 0)
         check_dispositions();
+    else if (strcmp(argv[1], "masks") == 0)
+        check_masks();
     else if (strcmp(argv[1], "unmanaged") == 0)
         check_unmanaged_signal();
     else if (strcmp(argv[1], "user-faults") == 0)

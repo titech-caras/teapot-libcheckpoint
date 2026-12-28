@@ -21,13 +21,13 @@ static volatile sig_atomic_t calls, deferred;
 static void first(int sig) {
     sigset_t set;
     assert(sig == owned_signal || sig == SIGUSR1);
-    assert(sigprocmask(SIG_SETMASK, NULL, &set) == 0);
+    assert(sigprocmask__teapot_wrapper__(SIG_SETMASK, NULL, &set) == 0);
     deferred = sigismember(&set, sig);++calls;
 }
 static void second(int sig) { (void)sig; }
 static void reset(void) {
     struct sigaction action = {.sa_handler = SIG_DFL};sigset_t set;
-    sigemptyset(&set);assert(sigprocmask(SIG_SETMASK, &set, NULL) == 0);
+    sigemptyset(&set);assert(sigprocmask__teapot_wrapper__(SIG_SETMASK, &set, NULL) == 0);
     assert(sigaction(owned_signal, &action, NULL) == 0);setup_signal_handler();calls = deferred = 0;
 }
 static void runtime_owned(int restart) {
@@ -80,9 +80,9 @@ static void holds(void) {
     assert(sigset__teapot_wrapper__(owned_signal, SIG_HOLD) == SIG_HOLD);runtime_owned(0);
     struct saved_signal_action *saved = saved_action_for_signal(owned_signal);
     assert(saved->action.sa_handler == first && saved->action.sa_flags == 0);sigset_t set;
-    assert(sigprocmask(SIG_SETMASK, NULL, &set) == 0 && sigismember(&set, owned_signal) == 1);
+    assert(sigprocmask__teapot_wrapper__(SIG_SETMASK, NULL, &set) == 0 && sigismember(&set, owned_signal) == 1);
     assert(sigset__teapot_wrapper__(owned_signal, second) == SIG_HOLD);
-    assert(sigprocmask(SIG_SETMASK, NULL, &set) == 0 && sigismember(&set, owned_signal) == 0);
+    assert(sigprocmask__teapot_wrapper__(SIG_SETMASK, NULL, &set) == 0 && sigismember(&set, owned_signal) == 0);
     assert(sigset__teapot_wrapper__(owned_signal, first) == second);
     assert(sigset__teapot_wrapper__(owned_signal, SIG_HOLD) == first);
     assert(sigset__teapot_wrapper__(owned_signal, SIG_IGN) == SIG_HOLD);
