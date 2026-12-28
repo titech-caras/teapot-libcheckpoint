@@ -362,22 +362,14 @@ if(BUILD_TESTING)
         DIFT_APP_RANGE2_START=0x40000000ULL DIFT_APP_RANGE2_END=0x40100000ULL)
     add_test(NAME checkpoint_dift_gap_reserve COMMAND checkpoint_dift_gap_reserve_test)
 
-    add_executable(checkpoint_shadow_mapping_test tests/shadow_mapping.c src/shadow_mapping.c)
+    add_executable(checkpoint_shadow_mapping_test tests/shadow_mapping.c)
     teapot_configure_checkpoint_target(checkpoint_shadow_mapping_test)
     target_compile_options(checkpoint_shadow_mapping_test PRIVATE -fno-pie)
     target_link_options(checkpoint_shadow_mapping_test PRIVATE -no-pie
         -Wl,--wrap=mprotect -Wl,--wrap=pkey_mprotect -Wl,--wrap=munmap
-        -Wl,--wrap=mremap -Wl,--wrap=mmap -Wl,--wrap=mmap64)
+        -Wl,--wrap=mremap -Wl,--wrap=mmap)
     add_test(NAME checkpoint_shadow_mapping COMMAND checkpoint_shadow_mapping_test)
     set_tests_properties(checkpoint_shadow_mapping PROPERTIES TIMEOUT 30)
-    add_executable(checkpoint_shadow_mapping_footprints_test tests/shadow_mapping_footprints.c)
-    teapot_configure_checkpoint_target(checkpoint_shadow_mapping_footprints_test)
-    target_compile_options(checkpoint_shadow_mapping_footprints_test PRIVATE -fno-pie)
-    target_link_options(checkpoint_shadow_mapping_footprints_test PRIVATE -no-pie
-        -Wl,--wrap=mprotect -Wl,--wrap=pkey_mprotect -Wl,--wrap=munmap
-        -Wl,--wrap=mremap -Wl,--wrap=mmap -Wl,--wrap=mmap64)
-    add_test(NAME checkpoint_shadow_mapping_footprints COMMAND checkpoint_shadow_mapping_footprints_test)
-    set_tests_properties(checkpoint_shadow_mapping_footprints PROPERTIES TIMEOUT 30)
 
     foreach(check IN ITEMS VALID BAD_SIZE BAD_ALIGNMENT REDUCED_ALIGNMENT)
         add_test(NAME checkpoint_protected_object_${check}

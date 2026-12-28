@@ -19,9 +19,8 @@ Teapot: mapping API refuses runtime-owned shadow/protected memory
 ```
 
 - For `mmap`, only fixed addresses are checked; otherwise the kernel chooses a free one.
-- Sizes are rounded as the kernel does it, for huge pages, too. Tagged addresses are compared without their tag.
-- If the runtime cannot find out the page size or the tag rule, it refuses the call: `Teapot: mapping API refuses unknown mapping footprint/address transform`.
-- For `mremap` and for fixed mappings of files, signals are blocked during check and call.
+- The kernel rounds sizes up to whole pages, and with huge pages `mremap` and `mmap` can reach further than the request. The runtime does not ask for the page size. It takes the largest huge page that can begin inside the request, at most 16 GiB. So it can refuse an `mremap`, or a fixed `mmap` of a file or of huge pages, that ends shortly before the runtime's memory and would have been harmless.
+- A tag in the upper bits of an address is ignored.
 
 `mmap` and `mmap64` also label the bytes of a mapped file as input, see [wrappers.md](wrappers.md).
 
@@ -30,5 +29,4 @@ Teapot: mapping API refuses runtime-owned shadow/protected memory
 These ways to change the runtime's memory are not supported, although nothing stops them:
 
 - system calls made directly, pointers from `dlsym`, and calls inside libraries that are not rewritten,
-- `shmat` with `SHM_REMAP`, `remap_file_pages`, `madvise` calls that drop pages, protection keys (`WRPKRU`) and `userfaultfd` write protection,
-- changing the address-tagging mode of the process after the start (LAM on x86-64, the tagged-address ABI on AArch64, pointer masking on RISC-V).
+- `shmat` with `SHM_REMAP`, `remap_file_pages`, `madvise` calls that drop pages, protection keys (`WRPKRU`) and `userfaultfd` write protection.
