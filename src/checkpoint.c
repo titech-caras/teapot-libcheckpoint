@@ -64,19 +64,7 @@ LIBCHECKPOINT_ASSERT_PROTECTED(processor_extended_states);
 #if defined(__x86_64__)
 uint64_t processor_xsave_mask LIBCHECKPOINT_PROTECTED_SECTION = 0;
 LIBCHECKPOINT_ASSERT_PROTECTED(processor_xsave_mask);
-#ifndef TEAPOT_X64_VECTOR_MODE
-#define TEAPOT_X64_VECTOR_MODE 0
-#endif
-/* Each checkpoint site chooses its entry (integer, xmm0-7 or full); this value
- * only selects the XSAVE mask of the full entry. Report calls always save the
- * full processor vector state. A fixed TEAPOT_X64_VECTOR_STATE overrides every
- * site's choice. */
-uint64_t checkpoint_vector_mode LIBCHECKPOINT_PROTECTED_SECTION =
-    TEAPOT_X64_VECTOR_MODE ? TEAPOT_X64_VECTOR_MODE : LIBCHECKPOINT_X64_VECTOR_FULL;
-uint64_t checkpoint_xsave_mask LIBCHECKPOINT_PROTECTED_SECTION = 0;
 uint64_t processor_has_xsaveopt LIBCHECKPOINT_PROTECTED_SECTION = 0;
-LIBCHECKPOINT_ASSERT_PROTECTED(checkpoint_vector_mode);
-LIBCHECKPOINT_ASSERT_PROTECTED(checkpoint_xsave_mask);
 LIBCHECKPOINT_ASSERT_PROTECTED(processor_has_xsaveopt);
 /*
  * Report calls cannot borrow scratchpad storage for XSAVE: the scratchpad is
@@ -164,23 +152,6 @@ static uint64_t checkpoint_read_timer() {
  * only the vector-related XCR0 components avoids unrelated large state such as
  * future tile registers while still covering x87, XMM, YMM, opmask, and ZMM.
  */
-static void select_checkpoint_vector_mask(void) {
-    uint64_t requested = checkpoint_vector_mode == LIBCHECKPOINT_X64_VECTOR_SSE ? 3 :
-                         checkpoint_vector_mode == LIBCHECKPOINT_X64_VECTOR_AVX ? 7 : UINT64_MAX;
-    checkpoint_xsave_mask = processor_xsave_mask & requested;
-}
-
-void libcheckpoint_set_vector_state(unsigned mode) {
-    if (mode < LIBCHECKPOINT_X64_VECTOR_XMM0_7 || mode > LIBCHECKPOINT_X64_VECTOR_FULL ||
-        checkpoint_cnt || libcheckpoint_enabled) {
-        fputs("Invalid or late checkpoint vector-state selection\n", stderr);
-        abort();
-    }
-    if (TEAPOT_X64_VECTOR_MODE == 0)
-        checkpoint_vector_mode = mode;
-    select_checkpoint_vector_mask();
-}
-
 static void initialize_x64_extended_state() {
     unsigned int eax, ebx, ecx, edx;
     const uint64_t vector_components =
@@ -222,7 +193,6 @@ static void initialize_x64_extended_state() {
     processor_xsave_mask = mask;
     __cpuid_count(0x0d, 1, eax, ebx, ecx, edx);
     processor_has_xsaveopt = eax & 1;
-    select_checkpoint_vector_mask();
 }
 #endif
 
@@ -394,12 +364,12 @@ extern const char __start_teapot_contract[] __attribute__((weak));
 extern const char __stop_teapot_contract[] __attribute__((weak));
 
 static const char *const contract_capability_names[] = {
-    "nested", "aarch64_bti_pac", "dift_runtime", "x64_vector_full", "coverage",
-    "riscv64_float_state", "x64_vector_sse", "x64_vector_avx", "fault_training", "fault_publishing",
+    "nested", "aarch64_bti_pac", "dift_runtime", NULL, "coverage",
+    "riscv64_float_state", NULL, NULL, "fault_training", "fault_publishing",
     "shadow_mapping_enforcement", "hashed_nested", "fault_continue", "transient_store_guard"
 };
-_Static_assert((1u << (sizeof(contract_capability_names) / sizeof(*contract_capability_names))) - 1 ==
-               LIBCHECKPOINT_CAPABILITIES_KNOWN, "name every contract capability");
+_Static_assert(LIBCHECKPOINT_CAPABILITIES_KNOWN >> (sizeof(contract_capability_names) /
+               sizeof(*contract_capability_names) - 1) == 1, "name every contract capability");
 
 __attribute__((noreturn))
 static void reject_contract(const char *problem, uint64_t found, uint64_t expected) {
@@ -475,11 +445,12 @@ static void check_runtime_contract_with_environment(char *const *environment) {
         if (missing) {
             fputs("libcheckpoint: the program needs runtime capabilities this archive lacks:", stderr);
             for (size_t bit = 0; bit < sizeof(contract_capability_names) / sizeof(*contract_capability_names); bit++)
-                if (missing & (UINT64_C(1) << bit))
+                if (missing & LIBCHECKPOINT_CAPABILITIES_KNOWN & (UINT64_C(1) << bit))
                     fprintf(stderr, " %s", contract_capability_names[bit]);
             if (missing & ~(uint64_t)LIBCHECKPOINT_CAPABILITIES_KNOWN)
                 fprintf(stderr, " unknown 0x%" PRIx64, missing & ~(uint64_t)LIBCHECKPOINT_CAPABILITIES_KNOWN);
-            fputs(".\nLink the archive built with them (for nested speculation, checkpoint_nested_hashed).\n", stderr);
+            fputs(".\nLink the archive built with them (for nested speculation, checkpoint_nested_hashed), "
+                  "or rewrite the program with the Teapot that belongs to this runtime.\n", stderr);
             abort();
         }
         uint64_t density = 0;
@@ -509,11 +480,8 @@ static void check_runtime_contract_with_environment(char *const *environment) {
 #endif
     /* Only a successful complete contract walk can authorize table pointers. */
     teapot_fault_registry_initialize_environment(__start_teapot_contract, __stop_teapot_contract,environment);
-#ifdef ENABLE_FAULT_CONTINUE
-    if ((runtime->capabilities & LIBCHECKPOINT_CAPABILITY_FAULT_CONTINUE) &&
-        !teapot_fc_registry_initialize(__start_teapot_contract, __stop_teapot_contract))
+    if (!teapot_fc_registry_initialize(__start_teapot_contract, __stop_teapot_contract))
         reject_contract("malformed fault-continue table", 0, 0);
-#endif
 }
 
 void libcheckpoint_check_runtime_contract(void) {
@@ -658,9 +626,7 @@ static void libcheckpoint_prepare_runtime(int argc, char **argv) {
     (void)argv;
 #endif
     setup_signal_handler();
-#ifdef ENABLE_FAULT_CONTINUE
     teapot_fc_register_counts();
-#endif
     libcheckpoint_runtime_initialized = true; TEAPOT_NESTED_SEED_INIT(argc, argv);
 }
 

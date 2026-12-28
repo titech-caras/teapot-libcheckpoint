@@ -51,12 +51,8 @@
 	sahf
 .endm
 
-.macro SAVE_SIMD_STATE base, checkpoint=0
-	.if \checkpoint
-	movq	checkpoint_xsave_mask, %rax
-	.else
+.macro SAVE_SIMD_STATE base
 	movq	processor_xsave_mask, %rax
-	.endif
 	testq	%rax, %rax
 	jz	.Lsave_fx\@
 	movq	%rax, %rdx
@@ -84,12 +80,8 @@
 	movaps	%xmm7, PROCESSOR_XMM_STATE_OFFSET+112(\base)
 .endm
 
-.macro RESTORE_SIMD_STATE base, checkpoint=0
-	.if \checkpoint
-	movq	checkpoint_xsave_mask, %rax
-	.else
+.macro RESTORE_SIMD_STATE base
 	movq	processor_xsave_mask, %rax
-	.endif
 	testq	%rax, %rax
 	jz	.Lrestore_fx\@
 	movq	%rax, %rdx
@@ -118,7 +110,7 @@
 	.if \variant == 1
 	SAVE_LOW_XMM \base
 	.elseif \variant == 2
-	SAVE_SIMD_STATE \base, 1
+	SAVE_SIMD_STATE \base
 	.endif
 .endm
 
@@ -126,7 +118,7 @@
 	.if \variant == 1
 	RESTORE_LOW_XMM \base
 	.elseif \variant == 2
-	RESTORE_SIMD_STATE \base, 1
+	RESTORE_SIMD_STATE \base
 	.endif
 .endm
 
@@ -310,13 +302,6 @@ DEF_REPORT_GADGET_X64_PRESERVE TARGET
 	X64_SWITCH_TO_SCRATCHPAD_STACK
 	SAVE_BOOTSTRAP_REGS
 .Lcheckpoint_common\@:
-#if TEAPOT_X64_VECTOR_MODE == LIBCHECKPOINT_X64_VECTOR_XMM0_7
-	.set .Lvector_variant\@, 1
-#elif TEAPOT_X64_VECTOR_MODE > LIBCHECKPOINT_X64_VECTOR_XMM0_7
-	.set .Lvector_variant\@, 2
-#else
-	.set .Lvector_variant\@, \variant
-#endif
 	cmpb	$0, libcheckpoint_enabled
 	je	.Lskip_checkpoint\@
 
@@ -349,7 +334,7 @@ DEF_REPORT_GADGET_X64_PRESERVE TARGET
 	addq	%rax, simulation_statistics(,%rdx,8)
 #endif
 
-	SAVE_CHECKPOINT_VECTORS %rbx, .Lvector_variant\@
+	SAVE_CHECKPOINT_VECTORS %rbx, \variant
 
 	popq	%rdx
 	popq	%rax
@@ -360,9 +345,9 @@ DEF_REPORT_GADGET_X64_PRESERVE TARGET
 	STORE_REGS_TO_CHECKPOINT %rax
 	COPY_DIFT_TAGS %rax
 	STORE_RUNTIME_STATE_TO_CHECKPOINT %rax
-	.if .Lvector_variant\@ == 0
+	.if \variant == 0
 	leaq	.Lrestore_vectors_integer(%rip), %rbx
-	.elseif .Lvector_variant\@ == 1
+	.elseif \variant == 1
 	leaq	.Lrestore_vectors_xmm(%rip), %rbx
 	.else
 	leaq	.Lrestore_vectors_full(%rip), %rbx
@@ -390,7 +375,7 @@ DEF_REPORT_GADGET_X64_PRESERVE TARGET
 	decq	%r11
 	shlq	$PROCESSOR_EXTENDED_STATE_SHIFT, %r11
 	addq	%r11, %r10
-	RESTORE_CHECKPOINT_VECTORS %r10, .Lvector_variant\@
+	RESTORE_CHECKPOINT_VECTORS %r10, \variant
 	ldmxcsr	CKPT_MXCSR(%rbx)
 	movq	%rbx, %rax
 	RESTORE_COVERAGE_CLOBBERS_FROM_CHECKPOINT %rax
@@ -441,7 +426,7 @@ restore_checkpoint_registers:
 	jmpq	*CKPT_VECTOR_RESTORE(%r11)
 
 .Lrestore_vectors_full:
-	RESTORE_SIMD_STATE %r8, 1
+	RESTORE_SIMD_STATE %r8
 	jmp	.Lrestore_vectors_integer
 .Lrestore_vectors_xmm:
 	RESTORE_LOW_XMM %r8

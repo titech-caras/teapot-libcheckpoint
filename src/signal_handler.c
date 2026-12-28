@@ -395,10 +395,8 @@ void signal_handler(int sig, siginfo_t *info, void *ucontext) {
         /* A table site continues: a faulting transient load completes with 0
          * (the card's mode 1), a faulting transient store is dropped.  Every
          * other PC, cause and non-memory trap keeps the rollback below. */
-#ifdef ENABLE_FAULT_CONTINUE
         if (teapot_fc_try(sig, info, ucontext))
             return;
-#endif
         /* Metadata/training only: fault classification and rollback are
          * unchanged. PAC/BTI handlers above have first refusal. */
 #ifdef ENABLE_FAULT_TRAINING

@@ -234,7 +234,7 @@ void map_dift_pages() {
     for (size_t i = 0; i < sizeof(dift_app_ranges) / sizeof(dift_app_ranges[0]); i++)
         map_dift_shadow_for_app_range(dift_app_ranges[i].start, dift_app_ranges[i].end);
     reserve_untagged_gaps();
-    __atomic_store_n(&teapot_shadow_mapping_ready, TEAPOT_SHADOW_MAPPING_ENFORCEMENT, __ATOMIC_RELEASE);
+    __atomic_store_n(&teapot_shadow_mapping_ready, 1, __ATOMIC_RELEASE);
 }
 
 /* A runtime without memory for labels still gets calls: the wrappers of mmap

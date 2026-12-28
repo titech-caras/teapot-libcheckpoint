@@ -9,6 +9,8 @@ extern uint64_t checkpoint_cnt;
 extern uint64_t processor_xsave_mask;
 
 extern int checkpoint_x64_simd_normal_path_probe(void);
+/* The probe enters a checkpoint that saves XMM0-7 (0) or the full state (1). */
+uint64_t probe_full_state;
 
 /* Normal instrumented links provide these coverage-section boundary symbols. */
 uint32_t __guard_start__teapot__[1];
@@ -37,12 +39,9 @@ int main(void) {
     for (unsigned path = 0; path < 3; ++path) {
         processor_xsave_mask = path ? mask : 0;
         processor_has_xsaveopt = path == 2 ? optimized : 0;
-        for (unsigned mode = 1; mode <= 4; ++mode) {
-            libcheckpoint_enabled = false;
-            libcheckpoint_set_vector_state(mode);
-            libcheckpoint_enabled = true;
+        libcheckpoint_enabled = true;
+        for (probe_full_state = 0; probe_full_state <= 1; ++probe_full_state)
             assert(checkpoint_x64_simd_normal_path_probe());
-        }
     }
     return 0;
 }

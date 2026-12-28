@@ -34,30 +34,24 @@ int main(void) {
     for (unsigned hardware = 0; hardware < 3; ++hardware) {
         processor_xsave_mask = hardware ? mask : 0;
         processor_has_xsaveopt = hardware == 2 ? optimized : 0;
-        libcheckpoint_enabled = 0;
-        libcheckpoint_set_vector_state(4);
         libcheckpoint_enabled = 1;
         for (unsigned p = 0; p < sizeof(profiles)/sizeof(profiles[0]); ++p) {
             unsigned outer = profiles[p];
             for (int inner = -1; inner < 3; ++inner) {
                 for (unsigned df = 0; df <= 1; ++df) {
-                    unsigned saved_outer = TEAPOT_X64_VECTOR_MODE == 1 ? 1 :
-                        TEAPOT_X64_VECTOR_MODE > 1 ? 2 : outer;
-                    unsigned saved_inner = TEAPOT_X64_VECTOR_MODE == 1 ? 1 :
-                        TEAPOT_X64_VECTOR_MODE > 1 ? 2 : (unsigned)inner;
                     checkpoint_target_metadata[CHECKPOINT_TARGET_BRANCH_COUNTER_ADDR / 8] =
                         (uintptr_t)&branch_site;
                     branch_site = (struct teapot_nested_site){0};
                     max_checkpoints = MAX_CHECKPOINTS;
                     checkpoint_x64_vector_cases_probe(outer, inner, df);
                     assert(checkpoint_cnt == 0);
-                    if (saved_outer != 0) assert(vector_observed[0] == 10);
-                    if (saved_outer == 2) assert(vector_observed[1] == 15);
+                    if (outer != 0) assert(vector_observed[0] == 10);
+                    if (outer == 2) assert(vector_observed[1] == 15);
                     assert(vector_observed[2] == 0x1f80);
                     assert((vector_observed[6] & 0x400) == df * 0x400);
                     if (inner >= 0) {
-                        if (saved_inner != 0) assert(vector_observed[3] == 30);
-                        if (saved_inner == 2) assert(vector_observed[4] == 35);
+                        if (inner != 0) assert(vector_observed[3] == 30);
+                        if (inner == 2) assert(vector_observed[4] == 35);
                         assert(vector_observed[5] == 0x1f80);
                         assert((vector_observed[7] & 0x400) == df * 0x400);
                     }

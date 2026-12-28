@@ -37,7 +37,7 @@ RISC-V, for QEMU and for hardware with 39-bit addresses (Sv39):
 ```shell
 cmake -S . -B build-riscv -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 \
     -DCMAKE_C_COMPILER=riscv64-linux-gnu-gcc \
-    -DTEAPOT_ENABLE_RISCV_FLOAT_STATE=ON -DTEAPOT_DIFT_LAYOUT=riscv64-sv39
+    -DTEAPOT_DIFT_LAYOUT=riscv64-sv39
 cmake --build build-riscv --target checkpoint -j4
 ```
 
@@ -60,16 +60,10 @@ The contract file tells Teapot how the archive was built: pass it with `--runtim
 | `TEAPOT_BUILD_DIFT_ZLIB_WRAPPERS` | `OFF` | also builds `checkpoint_dift_zlib_wrappers`; needs zlib 1.2.6 or newer |
 | `TEAPOT_ENABLE_COVERAGE` | `OFF`; `ON` if the compiler is `hfuzz-clang` or `hfuzz-gcc` | wrong paths count as coverage for honggfuzz |
 | `TEAPOT_AARCH64_TAG_STORAGE` | `shadow` | `mte` keeps the out-of-bounds marks in the CPU's memory tags instead of ASan's shadow, see [docs/memory-tags.md](docs/memory-tags.md) |
-| `TEAPOT_ENABLE_RISCV_FLOAT_STATE` | `OFF` | saves the floating-point registers of RISC-V. Teapot requires `ON`, except for `lp64-pure` |
-| `TEAPOT_RISCV_PROFILE` | `default` | `lp64-pure`: a RISC-V runtime without floating point, see [docs/riscv-lp64-pure.md](docs/riscv-lp64-pure.md) |
-| `TEAPOT_ENABLE_FAULT_CONTINUE` | `OFF` | for `teapot --fault-continue`: a wrong path goes on after a fault, see [docs/fault-adaptation.md](docs/fault-adaptation.md) |
+| `TEAPOT_RISCV_PROFILE` | `default` | `lp64-pure`: a RISC-V runtime that uses and saves no floating-point registers, see [docs/riscv-lp64-pure.md](docs/riscv-lp64-pure.md) |
 | `TEAPOT_ENABLE_FAULT_TRAINING`, `TEAPOT_ENABLE_FAULT_PUBLISHING` | `OFF` | both `ON` for `teapot --adaptive-fault-precheck`, see [docs/fault-adaptation.md](docs/fault-adaptation.md) |
-| `TEAPOT_ENABLE_TRANSIENT_STORE_GUARD` | `OFF` | for `teapot --transient-store-guard` |
 | `TEAPOT_EXPERIMENTAL_AARCH64_BTI` | `OFF` | for `teapot --target-identification=aarch64-bti-pac`; experimental |
-| `TEAPOT_SHADOW_MAPPING_ENFORCEMENT` | `ON` | stops a program that changes the runtime's memory, see [docs/mappings.md](docs/mappings.md) |
-| `TEAPOT_X64_VECTOR_STATE` | `auto` | `auto` lets the rewriter decide which vector registers are saved; `xmm0-7`, `sse`, `avx` or `full` force one choice |
 | `TEAPOT_ENABLE_DIFT_RUNTIME` | `ON` | `OFF` leaves out the memory for labels, for programs rewritten with `--disable-dift --disable-port-gadgets` |
-| `TEAPOT_AARCH64_SHADOW_STACK_CONFIG` | `include/aarch64_shadow_stack.h` | another header with the places for saved registers, see [docs/contract.md](docs/contract.md#aarch64-shadow-stack) |
 | `CHECKPOINT_ARCH` | from the compiler | `x86_64`, `aarch64` or `riscv64`, if it is not recognized |
 
 The build type is `Release` unless you set another. With `-DCMAKE_C_FLAGS=-DVERBOSE` the program prints at its end how many wrong paths ran, why they ended and how many reports there were.
@@ -91,7 +85,7 @@ The program reads them once, at its start.
 |---|---|---|
 | `TEAPOT_NESTED_SEED` | `checkpoint_nested_hashed` | Hexadecimal seed, up to 64 bits, for the choice of nested wrong paths. Without it, the seed comes from the content of the file named by the first argument; other inputs, such as pipes, all get the same seed. |
 | `HF_TEAPOT_REPORT_FD` | all | Number of an open pipe, above 2. Each report is also written there as `TPGADGET 2 TYPE ADDRESS LABEL`. If the pipe was full, `TPDROP 1 COUNT` tells how many were lost. Only the started process writes, not its children. |
-| `TEAPOT_FC_COUNTS` | runtimes with `TEAPOT_ENABLE_FAULT_CONTINUE` | `1` prints at the end how many faults were passed over. |
+| `TEAPOT_FC_COUNTS` | all | `1` prints at the end how many faults on wrong paths were passed over. |
 | `TEAPOT_FAULT_ADAPTATION` | runtimes with `TEAPOT_ENABLE_FAULT_TRAINING` | Any value other than `1`, such as `0`, switches the adaptive prechecks off. |
 
 ## Limits
@@ -115,7 +109,7 @@ For another architecture, name the emulator. The ASan library of Ubuntu's RISC-V
 ```shell
 cmake -S . -B build-riscv-test -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 \
     -DCMAKE_C_COMPILER=riscv64-linux-gnu-gcc \
-    -DTEAPOT_ENABLE_RISCV_FLOAT_STATE=ON -DTEAPOT_DIFT_LAYOUT=riscv64-sv39 \
+    -DTEAPOT_DIFT_LAYOUT=riscv64-sv39 \
     "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-riscv64;-R;0x4000000000;-s;33554432;-L;/usr/riscv64-linux-gnu"
 cmake --build build-riscv-test -j4
 ctest --test-dir build-riscv-test -j4 -E poisoned

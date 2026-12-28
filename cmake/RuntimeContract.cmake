@@ -19,7 +19,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/include/runtime_contract.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/fault_sites.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/shadow_mapping.h"
-    "${TEAPOT_AARCH64_SHADOW_STACK_CONFIG}")
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/aarch64_shadow_stack.h")
 
 # The ABI: what Teapot's emitted code and the runtime both depend on, as
 # KEY|C-EXPRESSION. Teapot compares every key, so add a key only together with
@@ -60,7 +60,7 @@ set(_contract_abi
     # exactly such a runtime, so the mode belongs to the fingerprint: an archive
     # built the other way has another anchor and refuses the module.
     "coverage|LCK_COVERAGE"
-    "shadow_mapping_enforcement|TEAPOT_SHADOW_MAPPING_ENFORCEMENT"
+    "shadow_mapping_enforcement|1"
     "shadow_registry.capacity|TEAPOT_SHADOW_REGISTRY_CAPACITY"
     "shadow_registry.entry_size|sizeof(struct teapot_shadow_range)"
     "shadow_registry.start_offset|offsetof(struct teapot_shadow_range,start)"
@@ -178,10 +178,10 @@ set(_contract_runtime
     "time|LCK_TIME"
     "branch_exec_count|LCK_BRANCH_EXEC_COUNT")
 
-# In the bit order of runtime_contract.h.
+# In the bit order of runtime_contract.h; "-" is a free bit.
 set(_contract_capability_names
-    nested aarch64_bti_pac dift_runtime x64_vector_full coverage riscv64_float_state
-    x64_vector_sse x64_vector_avx fault_training fault_publishing shadow_mapping_enforcement hashed_nested
+    nested aarch64_bti_pac dift_runtime - coverage riscv64_float_state
+    - - fault_training fault_publishing shadow_mapping_enforcement hashed_nested
     fault_continue transient_store_guard)
 
 function(_libcheckpoint_contract_probe_source out)
@@ -455,7 +455,8 @@ function(libcheckpoint_write_contract_manifest archive prefix)
     endif()
     foreach(capability IN LISTS _contract_capability_names)
         math(EXPR set "(${bits} >> ${shift}) & 1")
-        if(capability STREQUAL "hashed_nested" AND NOT archive STREQUAL "checkpoint_nested_hashed")
+        if(capability STREQUAL "-" OR
+           (capability STREQUAL "hashed_nested" AND NOT archive STREQUAL "checkpoint_nested_hashed"))
             # Keep later bit positions aligned with _contract_capability_names.
             math(EXPR shift "${shift} + 1")
             continue()
@@ -499,7 +500,6 @@ ${runtime}
   \"provenance\": {
     \"compiler\": \"${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}\",
     \"build_type\": \"${CMAKE_BUILD_TYPE}\",
-    \"x64_vector_state\": \"${TEAPOT_X64_VECTOR_STATE}\",
     \"dift_layout\": \"${TEAPOT_DIFT_LAYOUT}\"
   }
 }

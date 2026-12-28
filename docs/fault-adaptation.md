@@ -1,10 +1,10 @@
 # Faults on wrong paths
 
-Normally, a fault on a wrong path costs a signal and ends the path. Two options of Teapot change this; they cannot be used together. Both need the matching runtime option, and both leave faults outside wrong paths alone.
+Normally, a fault on a wrong path costs a signal and ends the path. Two options of Teapot change this; they cannot be used together. Both leave faults outside wrong paths alone.
 
 ## Going on after a fault
 
-`teapot --fault-continue` with `TEAPOT_ENABLE_FAULT_CONTINUE=ON`. Teapot writes a table of the loads and stores on wrong paths into the program. When one of them faults, the runtime looks it up and lets the path go on:
+With `teapot --fault-continue`, Teapot writes a table of the loads and stores on wrong paths into the program. When one of them faults, the runtime looks it up and lets the path go on:
 
 - A load gives 0. The label of the result comes from the address, as for a load that works, without a label from memory.
 - A store is dropped, with its entry in the memory log and its label.

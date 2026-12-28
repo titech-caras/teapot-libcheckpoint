@@ -65,7 +65,7 @@ struct mapping_signal_guard {
 static struct mapping_signal_guard mapping_block_signals(int needed) {
     struct mapping_signal_guard guard;
     guard.previous = 0;
-    guard.active = TEAPOT_SHADOW_MAPPING_ENFORCEMENT && needed;
+    guard.active = needed;
     if (guard.active) {
         uint64_t all = UINT64_MAX;
         /* Linux's kernel sigset is 64 bits on all three supported 64-bit
@@ -95,7 +95,7 @@ static int mmap_needs_signal_guard(int flags) {
 }
 
 void teapot_shadow_register_owned(uintptr_t start, uintptr_t end, int rw_dift) {
-    if (!TEAPOT_SHADOW_MAPPING_ENFORCEMENT || start >= end) return;
+    if (start >= end) return;
     uint64_t count = teapot_shadow_registry_count;
     if (count >= TEAPOT_SHADOW_REGISTRY_CAPACITY) reject_mapping();
     teapot_shadow_registry[count] = (struct teapot_shadow_range){start,end,!!rw_dift};
@@ -108,7 +108,7 @@ static int overlap(uintptr_t lo, uintptr_t hi, uintptr_t start, uintptr_t end) {
 }
 
 static int touches_owned(uintptr_t begin, size_t length, uintptr_t granule) {
-    if (!TEAPOT_SHADOW_MAPPING_ENFORCEMENT || !length) return 0;
+    if (!length) return 0;
     uintptr_t page = (uintptr_t)getpagesize();
     if (!mapping_power_of_two(page) || granule < page || !mapping_power_of_two(granule))
         reject_unknown_mapping();
@@ -142,14 +142,13 @@ static uintptr_t checked_address(const void *address, enum mapping_address_kind 
 }
 
 static void check_basic_mapping(const void *address, size_t length) {
-    if (!TEAPOT_SHADOW_MAPPING_ENFORCEMENT || !length) return;
+    if (!length) return;
     uintptr_t begin = checked_address(address,MAPPING_UNTAGGED);
     if (touches_owned(begin,length,(uintptr_t)getpagesize())) reject_mapping();
 }
 
 static void check_fixed_mapping(const void *address, size_t length, int flags, int fd) {
-    if (!TEAPOT_SHADOW_MAPPING_ENFORCEMENT || !length ||
-        !(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE))) return;
+    if (!length || !(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE))) return;
     uintptr_t begin = checked_address(address,MAPPING_FIXED_DESTINATION);
     /* Refuse obvious intersections without requiring any procfs metadata. */
     if (touches_owned(begin,length,(uintptr_t)getpagesize())) reject_mapping();
@@ -214,19 +213,17 @@ void *mremap__teapot_wrapper__(void *old, size_t old_size, size_t new_size, int 
         destination = va_arg(args,void *);
         va_end(args);
     }
-    if (TEAPOT_SHADOW_MAPPING_ENFORCEMENT) {
-        uintptr_t begin = checked_address(old,MAPPING_UNTAGGED);
-        uintptr_t target = 0, page = (uintptr_t)getpagesize(), granule;
-        if (touches_owned(begin,old_size ? old_size : 1,page)) reject_mapping();
-        if (flags & MREMAP_FIXED) {
-            target = checked_address(destination,MAPPING_FIXED_DESTINATION);
-            if (touches_owned(target,new_size,page)) reject_mapping();
-        }
-        if (!mapping_mremap_granule(begin,&granule)) reject_unknown_mapping();
-        if (touches_owned(begin,old_size ? old_size : 1,granule) ||
-            ((flags & MREMAP_FIXED) && touches_owned(target,new_size,granule))) reject_mapping();
-        check_mremap_tail(begin,target,old_size,new_size,flags);
+    uintptr_t begin = checked_address(old,MAPPING_UNTAGGED);
+    uintptr_t target = 0, page = (uintptr_t)getpagesize(), granule;
+    if (touches_owned(begin,old_size ? old_size : 1,page)) reject_mapping();
+    if (flags & MREMAP_FIXED) {
+        target = checked_address(destination,MAPPING_FIXED_DESTINATION);
+        if (touches_owned(target,new_size,page)) reject_mapping();
     }
+    if (!mapping_mremap_granule(begin,&granule)) reject_unknown_mapping();
+    if (touches_owned(begin,old_size ? old_size : 1,granule) ||
+        ((flags & MREMAP_FIXED) && touches_owned(target,new_size,granule))) reject_mapping();
+    check_mremap_tail(begin,target,old_size,new_size,flags);
     errno = saved;
     void *result = (flags & MREMAP_FIXED) ? mremap(old,old_size,new_size,flags,destination) :
                                          mremap(old,old_size,new_size,flags);

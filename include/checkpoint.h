@@ -74,7 +74,7 @@
 #if defined(__x86_64__)
 #define X64_REPORT_CALL_STACK_OFFSET (SCRATCHPAD_SIZE - 32768)
 #define X64_REPORT_TAG_OFFSET (SCRATCHPAD_SIZE - 64)
-/* libcheckpoint_set_vector_state arguments. */
+/* Constant facts of the contract, which Teapot compares. */
 #define LIBCHECKPOINT_X64_VECTOR_XMM0_7 1
 #define LIBCHECKPOINT_X64_VECTOR_SSE 2
 #define LIBCHECKPOINT_X64_VECTOR_AVX 3
@@ -301,10 +301,7 @@ extern volatile uint64_t in_restore_memlog;
 #if defined(__x86_64__)
 /* Zero selects FXSAVE/FXRSTOR on machines without OSXSAVE. */
 extern uint64_t processor_xsave_mask;
-extern uint64_t checkpoint_xsave_mask;
-extern uint64_t checkpoint_vector_mode;
 extern uint64_t processor_has_xsaveopt;
-void libcheckpoint_set_vector_state(unsigned mode);
 /* Dedicated report-call XSAVE image; never reused as the scratch call stack. */
 extern xsave_area_t report_extended_state;
 #endif

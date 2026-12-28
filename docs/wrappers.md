@@ -9,7 +9,7 @@ The C library is not rewritten, so its code does not move labels. For the functi
 | start of the program | the number of arguments and the bytes of each argument, not the environment |
 | `read`, `fread`, `fread_unlocked`, `fgets`, `__read_chk`, `__fread_chk`, `__fgets_chk` | the bytes that were read, also those of an incomplete last item or of a read that ends with an error |
 | `getc`, `fgetc`, `getchar` | the result |
-| `mmap`, `mmap64` of a file | the bytes of the file in the mapping; the rest of the mapping has no label. Only with `TEAPOT_SHADOW_MAPPING_ENFORCEMENT=ON`, the default |
+| `mmap`, `mmap64` of a file | the bytes of the file in the mapping; the rest of the mapping has no label |
 
 The end mark that `fgets` writes has no label.
 

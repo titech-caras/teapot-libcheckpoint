@@ -1,8 +1,5 @@
 #pragma once
 #define TEAPOT_SHADOW_REGISTRY_CAPACITY 64
-#ifndef TEAPOT_SHADOW_MAPPING_ENFORCEMENT
-#define TEAPOT_SHADOW_MAPPING_ENFORCEMENT 0
-#endif
 #ifndef __ASSEMBLER__
 #include <stddef.h>
 #include <stdint.h>

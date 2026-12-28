@@ -17,7 +17,7 @@ if args.profile == "lp64-pure":
     assert all(type(abi.get(key)) is type(value) and abi[key] == value for key, value in facts.items())
     assert contract["capabilities"]["riscv64_float_state"] is False
 else:
-    assert not any(key in abi for key in facts), "Legacy contract must not acquire PURE fields"
+    assert not any(key in abi for key in facts), "only an lp64-pure contract has these fields"
 lines = "".join(f"{key}={abi[key]}\n" for key in sorted(abi))
 assert hashlib.sha256(lines.encode()).hexdigest()[:16] == contract["fingerprint"]
 print("Runtime profile contract accepted:", args.profile, contract["fingerprint"])

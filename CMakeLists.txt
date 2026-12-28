@@ -13,7 +13,6 @@ include(GNUInstallDirs)
 include(cmake/Options.cmake)
 include(cmake/TargetArchitecture.cmake)
 include(cmake/DiftLayout.cmake)
-include(cmake/AArch64ShadowStack.cmake)
 include(cmake/RuntimeTargets.cmake)
 include(cmake/DiftWrappers.cmake)
 include(cmake/DfsanWrappers.cmake)
@@ -301,13 +300,11 @@ if(BUILD_TESTING)
         SOURCES tests/contract_fault_continue_record.c)
     teapot_add_contract_test(capability "capabilities this archive lacks: nested"
         DEFINITIONS TEST_CONTRACT_REQUIRED=LIBCHECKPOINT_CAPABILITY_NESTED)
-    if(TEAPOT_SHADOW_MAPPING_ENFORCEMENT)
-        teapot_add_contract_test(shadow_enforcement "contract accepted" ACCEPTED
-            DEFINITIONS TEST_CONTRACT_REQUIRED=LIBCHECKPOINT_CAPABILITY_SHADOW_MAPPING_ENFORCEMENT)
-    else()
-        teapot_add_contract_test(shadow_enforcement "capabilities this archive lacks: shadow_mapping_enforcement"
-            DEFINITIONS TEST_CONTRACT_REQUIRED=LIBCHECKPOINT_CAPABILITY_SHADOW_MAPPING_ENFORCEMENT)
-    endif()
+    # What every archive provides, and a capability that no archive has.
+    teapot_add_contract_test(always_there "contract accepted" ACCEPTED DEFINITIONS
+        TEST_CONTRACT_REQUIRED=LIBCHECKPOINT_CAPABILITY_SHADOW_MAPPING_ENFORCEMENT|LIBCHECKPOINT_CAPABILITY_FAULT_CONTINUE|LIBCHECKPOINT_CAPABILITY_TRANSIENT_STORE_GUARD)
+    teapot_add_contract_test(unknown_capability "capabilities this archive lacks: unknown 0x0*8[.]"
+        DEFINITIONS TEST_CONTRACT_REQUIRED=0x8)
     teapot_add_contract_test(anchor "does not refer to this runtime"
         DEFINITIONS TEST_CONTRACT_WRONG_ANCHOR)
     teapot_add_contract_test(magic "malformed module contract record"
@@ -365,24 +362,22 @@ if(BUILD_TESTING)
         DIFT_APP_RANGE2_START=0x40000000ULL DIFT_APP_RANGE2_END=0x40100000ULL)
     add_test(NAME checkpoint_dift_gap_reserve COMMAND checkpoint_dift_gap_reserve_test)
 
-    if(TEAPOT_SHADOW_MAPPING_ENFORCEMENT)
-        add_executable(checkpoint_shadow_mapping_test tests/shadow_mapping.c src/shadow_mapping.c)
-        teapot_configure_checkpoint_target(checkpoint_shadow_mapping_test)
-        target_compile_options(checkpoint_shadow_mapping_test PRIVATE -fno-pie)
-        target_link_options(checkpoint_shadow_mapping_test PRIVATE -no-pie
-            -Wl,--wrap=mprotect -Wl,--wrap=pkey_mprotect -Wl,--wrap=munmap
-            -Wl,--wrap=mremap -Wl,--wrap=mmap -Wl,--wrap=mmap64)
-        add_test(NAME checkpoint_shadow_mapping COMMAND checkpoint_shadow_mapping_test)
-        set_tests_properties(checkpoint_shadow_mapping PROPERTIES TIMEOUT 30)
-        add_executable(checkpoint_shadow_mapping_footprints_test tests/shadow_mapping_footprints.c)
-        teapot_configure_checkpoint_target(checkpoint_shadow_mapping_footprints_test)
-        target_compile_options(checkpoint_shadow_mapping_footprints_test PRIVATE -fno-pie)
-        target_link_options(checkpoint_shadow_mapping_footprints_test PRIVATE -no-pie
-            -Wl,--wrap=mprotect -Wl,--wrap=pkey_mprotect -Wl,--wrap=munmap
-            -Wl,--wrap=mremap -Wl,--wrap=mmap -Wl,--wrap=mmap64)
-        add_test(NAME checkpoint_shadow_mapping_footprints COMMAND checkpoint_shadow_mapping_footprints_test)
-        set_tests_properties(checkpoint_shadow_mapping_footprints PROPERTIES TIMEOUT 30)
-    endif()
+    add_executable(checkpoint_shadow_mapping_test tests/shadow_mapping.c src/shadow_mapping.c)
+    teapot_configure_checkpoint_target(checkpoint_shadow_mapping_test)
+    target_compile_options(checkpoint_shadow_mapping_test PRIVATE -fno-pie)
+    target_link_options(checkpoint_shadow_mapping_test PRIVATE -no-pie
+        -Wl,--wrap=mprotect -Wl,--wrap=pkey_mprotect -Wl,--wrap=munmap
+        -Wl,--wrap=mremap -Wl,--wrap=mmap -Wl,--wrap=mmap64)
+    add_test(NAME checkpoint_shadow_mapping COMMAND checkpoint_shadow_mapping_test)
+    set_tests_properties(checkpoint_shadow_mapping PROPERTIES TIMEOUT 30)
+    add_executable(checkpoint_shadow_mapping_footprints_test tests/shadow_mapping_footprints.c)
+    teapot_configure_checkpoint_target(checkpoint_shadow_mapping_footprints_test)
+    target_compile_options(checkpoint_shadow_mapping_footprints_test PRIVATE -fno-pie)
+    target_link_options(checkpoint_shadow_mapping_footprints_test PRIVATE -no-pie
+        -Wl,--wrap=mprotect -Wl,--wrap=pkey_mprotect -Wl,--wrap=munmap
+        -Wl,--wrap=mremap -Wl,--wrap=mmap -Wl,--wrap=mmap64)
+    add_test(NAME checkpoint_shadow_mapping_footprints COMMAND checkpoint_shadow_mapping_footprints_test)
+    set_tests_properties(checkpoint_shadow_mapping_footprints PROPERTIES TIMEOUT 30)
 
     foreach(check IN ITEMS VALID BAD_SIZE BAD_ALIGNMENT REDUCED_ALIGNMENT)
         add_test(NAME checkpoint_protected_object_${check}
@@ -421,13 +416,10 @@ if(BUILD_TESTING)
         # mte_setup.c includes checkpoint.c, whose start-up check needs this
         # archive's runtime record and a module record.
         add_executable(checkpoint_mte_setup_test tests/mte_setup.c asm/storage.S src/fault_sites.c src/fault_x64.c
-            "${LIBCHECKPOINT_CONTRACT_RECORD_SOURCE}" tests/contract_module_record.c)
+            src/fault_continue.c "${LIBCHECKPOINT_CONTRACT_RECORD_SOURCE}" tests/contract_module_record.c)
         teapot_configure_checkpoint_target(checkpoint_mte_setup_test)
         if(TEAPOT_ENABLE_COVERAGE)
             target_sources(checkpoint_mte_setup_test PRIVATE tests/coverage_provider.c)
-        endif()
-        if(TEAPOT_ENABLE_FAULT_CONTINUE)
-            target_sources(checkpoint_mte_setup_test PRIVATE src/fault_continue.c)
         endif()
         target_compile_options(checkpoint_mte_setup_test PRIVATE -ffunction-sections -fdata-sections)
         target_link_options(checkpoint_mte_setup_test PRIVATE -Wl,--gc-sections)
@@ -633,13 +625,8 @@ if(BUILD_TESTING)
             else()
                 target_sources(${entry_test} PRIVATE
                     tests/checkpoint_riscv64_float.c tests/checkpoint_riscv64_float.S)
-                # Legacy coverage is unchanged: without FP state the rollback
-                # leaves speculative values, and this test must notice.
                 add_test(NAME checkpoint_entry_${mode}_riscv64_float COMMAND ${entry_test} riscv64-float)
                 set_tests_properties(checkpoint_entry_${mode}_riscv64_float PROPERTIES TIMEOUT 10)
-                if(NOT TEAPOT_ENABLE_RISCV_FLOAT_STATE)
-                    set_tests_properties(checkpoint_entry_${mode}_riscv64_float PROPERTIES WILL_FAIL TRUE)
-                endif()
             endif()
         endif()
         foreach(check IN ITEMS capacity timing storage memlog memlog-validation memlog-overlap memlog-order queued-tags coverage
@@ -826,6 +813,7 @@ endif()
 
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
     PATTERN "aarch64_shadow_stack.h" EXCLUDE)
+install(FILES include/aarch64_shadow_stack.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" COMPONENT checkpoint-config)
 
 # The guarded-copy linker script of the aarch64-bti-pac target. Software mode
 # needs no layout: its indirect-target check tests only the marker pair.

@@ -1,6 +1,5 @@
-/* A rollback restores the RISC-V floating-point registers and FCSR in a runtime
- * built with TEAPOT_ENABLE_RISCV_FLOAT_STATE: Teapot requires that capability
- * for every RISC-V rewrite with checkpoints. The speculative path changes f8,
+/* A rollback restores the RISC-V floating-point registers and FCSR, except in
+ * a runtime for lp64-pure. The speculative path changes f8,
  * f31 and FCSR and rolls back; the restored path records what it sees. */
 #include "checkpoint.h"
 

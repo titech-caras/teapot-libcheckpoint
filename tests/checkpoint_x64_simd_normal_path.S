@@ -9,7 +9,7 @@ checkpoint_x64_simd_normal_path_probe:
 	movabsq $0x0123456789abcdef, %rax
 	movq %rax, %xmm0
 	movq %rax, %xmm15
-	cmpq $1, checkpoint_vector_mode(%rip)
+	cmpq $0, probe_full_state(%rip)
 	je make_checkpoint_xmm
 	jmp make_checkpoint_x64
 
@@ -19,7 +19,7 @@ checkpoint_x64_simd_normal_path_probe:
 	cmpq %rdx, %rax
 	sete %al
 	movzbl %al, %eax
-	cmpq $1, checkpoint_vector_mode(%rip)
+	cmpq $0, probe_full_state(%rip)
 	je .Lchecked_high
 	movq %xmm15, %rcx
 	cmpq %rdx, %rcx

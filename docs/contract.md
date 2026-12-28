@@ -22,15 +22,12 @@ Teapot refuses a runtime whose `abi` differs from what it emits, and names each 
 | `nested`, `hashed_nested` | the archive `checkpoint_nested_hashed` |
 | `coverage` | `TEAPOT_ENABLE_COVERAGE` |
 | `dift_runtime` | `TEAPOT_ENABLE_DIFT_RUNTIME` |
-| `shadow_mapping_enforcement` | `TEAPOT_SHADOW_MAPPING_ENFORCEMENT` |
-| `riscv64_float_state` | `TEAPOT_ENABLE_RISCV_FLOAT_STATE` |
-| `x64_vector_full`, `x64_vector_avx`, `x64_vector_sse` | `TEAPOT_X64_VECTOR_STATE`; without meaning on other architectures |
+| `riscv64_float_state` | on RISC-V, unless `TEAPOT_RISCV_PROFILE` is `lp64-pure` |
 | `aarch64_bti_pac` | `TEAPOT_EXPERIMENTAL_AARCH64_BTI` |
-| `fault_continue` | `TEAPOT_ENABLE_FAULT_CONTINUE` |
 | `fault_training`, `fault_publishing` | `TEAPOT_ENABLE_FAULT_TRAINING`, `TEAPOT_ENABLE_FAULT_PUBLISHING` |
-| `transient_store_guard` | `TEAPOT_ENABLE_TRANSIENT_STORE_GUARD` |
+| `fault_continue`, `transient_store_guard`, `shadow_mapping_enforcement` | always |
 
-`coverage`, `fault_training`, `fault_publishing` and `shadow_mapping_enforcement` are also part of `abi`, so archives with and without them have different fingerprints.
+`coverage`, `fault_training` and `fault_publishing` are also part of `abi`, so archives with and without them have different fingerprints.
 
 ## Link and start
 
@@ -56,4 +53,4 @@ The code at a checkpoint needs `x16` and `x17` on AArch64, `t0` and `t1` on RISC
 
 On AArch64, Teapot's code saves registers at fixed places a fixed distance below the stack pointer, 8 MiB by default. Hence the program's own stack must not grow beyond this size. `include/aarch64_shadow_stack.h` defines the distance and one place for each part of the instrumentation that can be active inside another.
 
-`-DTEAPOT_AARCH64_SHADOW_STACK_CONFIG=/absolute/path/shadow_stack.h` selects another header. `AARCH64_SHADOW_STACK_LAYOUT` in Teapot's `teapot/configs/slots.py` must then have the same values. Write decimal numbers without leading zeros, keep the places apart, and use a size of 1 to 4095 times 4096 bytes.
+`AARCH64_SHADOW_STACK_LAYOUT` in Teapot's `teapot/configs/slots.py` has the same values; change both together. Keep the places apart, and use a size of 1 to 4095 times 4096 bytes.

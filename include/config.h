@@ -33,10 +33,6 @@
                    #object " must occupy whole aligned ASan granules")
 #endif
 
-// Define only for riscv64 targets built with floating-point register support.
-// The base riscv64 ISA does not guarantee floating-point registers.
-//#define ENABLE_RISCV_FLOAT_STATE
-
 #ifdef TEAPOT_RISCV_LP64_PURE
 #if !defined(__riscv) || __riscv_xlen != 64 || !defined(__riscv_float_abi_soft)
 #error "lp64-pure requires the RV64 LP64 calling ABI"

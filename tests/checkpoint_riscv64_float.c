@@ -13,9 +13,7 @@ extern void checkpoint_float_probe(void);
 /* f8, f31 and FCSR on the restored path, and whether the speculative path ran. */
 uint64_t checkpoint_float_seen[4];
 
-/* Exit 3 when the rollback leaves the speculative FP state: CTest's WILL_FAIL
- * expects that from a runtime built without the FP state, and a crash (a
- * vacuous run, below) fails whatever WILL_FAIL says. */
+/* Exit 3 when the rollback leaves the speculative FP state. */
 void check_riscv64_float(void) {
     checkpoint_cnt = 0;
     max_checkpoints = MAX_CHECKPOINTS;

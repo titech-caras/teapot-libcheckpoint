@@ -32,7 +32,3 @@ These ways to change the runtime's memory are not supported, although nothing st
 - system calls made directly, pointers from `dlsym`, and calls inside libraries that are not rewritten,
 - `shmat` with `SHM_REMAP`, `remap_file_pages`, `madvise` calls that drop pages, protection keys (`WRPKRU`) and `userfaultfd` write protection,
 - changing the address-tagging mode of the process after the start (LAM on x86-64, the tagged-address ABI on AArch64, pointer masking on RISC-V).
-
-## Without the check
-
-`-DTEAPOT_SHADOW_MAPPING_ENFORCEMENT=OFF` builds a runtime without it. Teapot then logs and writes every label, and leaves the calls above to the C library, so mapped files get no input label. The two kinds of runtime have different contracts.
