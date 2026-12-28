@@ -116,6 +116,8 @@ cmake --build build-riscv-test -j4
 ctest --test-dir build-riscv-test -j4 -E poisoned
 ```
 
+For AArch64, `qemu-aarch64 -R 0x40000000000` gives the 42-bit addresses that the default layout needs. 14 tests then fail, not because of the runtime: 11 use the ASan library of GCC 13, which needs 48-bit addresses (`poisoned`, `early_export`), and 3 need the BTI check, which QEMU 8.2 does not carry out (`bti_fault`, `bti_live_chain`).
+
 ## More
 
 | Document | Content |
