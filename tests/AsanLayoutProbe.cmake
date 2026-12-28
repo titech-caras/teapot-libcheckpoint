@@ -8,8 +8,8 @@ function(teapot_check_asan_layout)
     set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
     set(CMAKE_REQUIRED_FLAGS "-fno-pie")
     set(CMAKE_REQUIRED_LINK_OPTIONS -no-pie -fsanitize=address)
-    set(CMAKE_REQUIRED_INCLUDES "${CMAKE_CURRENT_BINARY_DIR}/include"
-        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    set(CMAKE_REQUIRED_INCLUDES "${PROJECT_BINARY_DIR}/include"
+        "${PROJECT_SOURCE_DIR}/include")
     set(CMAKE_REQUIRED_DEFINITIONS "-DDIFT_XOR_MASK=${DIFT_XOR_MASK}")
     foreach(def IN LISTS DIFT_RANGE_DEFS)
         list(APPEND CMAKE_REQUIRED_DEFINITIONS "-D${def}")
@@ -22,8 +22,8 @@ function(teapot_check_asan_layout)
         #define _GNU_SOURCE
         #define _LARGEFILE64_SOURCE
         #include <sys/resource.h>
-        #include \"${CMAKE_CURRENT_SOURCE_DIR}/src/dift_support.c\"
-        #include \"${CMAKE_CURRENT_SOURCE_DIR}/src/shadow_mapping.c\"
+        #include \"${SRC}/dift_support.c\"
+        #include \"${SRC}/shadow_mapping.c\"
         int main(void) {
             struct rlimit no_core = {0, 0};
             setrlimit(RLIMIT_CORE, &no_core);

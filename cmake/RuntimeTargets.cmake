@@ -64,6 +64,8 @@ set(CHECKPOINT_RUNTIME_SOURCES
 if(TEAPOT_EXPERIMENTAL_AARCH64_BTI)
     list(APPEND CHECKPOINT_RUNTIME_SOURCES src/aarch64_bti.c asm/aarch64_bti.S src/aarch64_pac.c)
 endif()
+# The tests build these files, too, and are in another folder.
+list(TRANSFORM CHECKPOINT_RUNTIME_SOURCES PREPEND "${PROJECT_SOURCE_DIR}/" REGEX "^(src|asm)/")
 
 function(teapot_configure_checkpoint_target target)
     if(TEAPOT_ENABLE_FAULT_TRAINING)
@@ -72,8 +74,8 @@ function(teapot_configure_checkpoint_target target)
         target_link_options(${target} PUBLIC -Wl,-z,separate-code)
     endif()
     target_include_directories(${target} PUBLIC
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>"
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+        "$<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>"
+        "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
         "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
     # Keep runtime safety preconditions enabled without replacing the user's
     # standard Debug/Release/RelWithDebInfo/MinSizeRel flags.

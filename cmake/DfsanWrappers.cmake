@@ -12,16 +12,17 @@ elseif(CMAKE_OBJCOPY)
 else()
     message(FATAL_ERROR "llvm-objcopy or the toolchain's objcopy is required for the DFSan wrappers")
 endif()
-set_source_files_properties(src/dift_wrappers/dfsan_wrappers.cpp PROPERTIES LANGUAGE C)
 
 # Object library NAME and the localized object NAME.o beside it; the caller
 # sets the shadow layout and runtime definitions.
 function(teapot_dfsan_wrapper_object name)
-    add_library(${name} OBJECT src/dift_wrappers/dfsan_wrappers.cpp)
+    set(source "${PROJECT_SOURCE_DIR}/src/dift_wrappers/dfsan_wrappers.cpp")
+    set_source_files_properties("${source}" PROPERTIES LANGUAGE C)  # holds in the caller's folder only
+    add_library(${name} OBJECT "${source}")
     set_target_properties(${name} PROPERTIES TEAPOT_COMPILE_AS_CXX ON)
     target_include_directories(${name} PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/dift_wrappers/dfsan_platform"
-        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/llvm-dfsan/compiler-rt/lib")
+        "${PROJECT_SOURCE_DIR}/src/dift_wrappers/dfsan_platform"
+        "${PROJECT_SOURCE_DIR}/third_party/llvm-dfsan/compiler-rt/lib")
     target_compile_options(${name} PRIVATE -x c++ -std=gnu++17 -fno-exceptions -fno-rtti
         -funsigned-char -Wno-attribute-alias)
     # Upstream's no-op SanitizerCoverage callbacks, renamed: the runtime's

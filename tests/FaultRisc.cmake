@@ -1,9 +1,9 @@
 # Tests of the adaptive prechecks on AArch64 and RISC-V.
-add_library(checkpoint_fault_risc_template_bridge_lib SHARED tests/fault_risc_template_bridge.c)
-target_include_directories(checkpoint_fault_risc_template_bridge_lib PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+add_library(checkpoint_fault_risc_template_bridge_lib SHARED fault_risc_template_bridge.c)
+target_include_directories(checkpoint_fault_risc_template_bridge_lib PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_compile_options(checkpoint_fault_risc_template_bridge_lib PRIVATE -UNDEBUG -fno-stack-protector)
-add_executable(checkpoint_fault_risc_template_bridge_test tests/fault_risc_template_bridge_test.c)
-target_include_directories(checkpoint_fault_risc_template_bridge_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+add_executable(checkpoint_fault_risc_template_bridge_test fault_risc_template_bridge_test.c)
+target_include_directories(checkpoint_fault_risc_template_bridge_test PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_compile_options(checkpoint_fault_risc_template_bridge_test PRIVATE -UNDEBUG)
 target_link_libraries(checkpoint_fault_risc_template_bridge_test PRIVATE checkpoint_fault_risc_template_bridge_lib)
 add_test(NAME checkpoint_fault_risc_template_bridge COMMAND checkpoint_fault_risc_template_bridge_test)
@@ -13,22 +13,22 @@ if(NOT TEAPOT_ENABLE_FAULT_PUBLISHING OR NOT CHECKPOINT_ARCH_NAME MATCHES "^(aar
     return()
 endif()
 
-# Printed output of Teapot, kept as it is (tests/fixtures/fault-risc/README.md).
-add_library(checkpoint_fault_risc_fixture OBJECT "tests/fixtures/fault-risc/${CHECKPOINT_ARCH_NAME}.S")
+# Printed output of Teapot, kept as it is (fixtures/fault-risc/README.md).
+add_library(checkpoint_fault_risc_fixture OBJECT "fixtures/fault-risc/${CHECKPOINT_ARCH_NAME}.S")
 if(CHECKPOINT_ARCH_NAME STREQUAL "riscv64")
     # As for every program with adaptive prechecks.
     target_compile_options(checkpoint_fault_risc_fixture PRIVATE -Wa,--no-pad-sections)
 endif()
 
 function(teapot_fault_risc_executable target source)
-    add_executable(${target} ${source} tests/fault_risc_execution.S
+    add_executable(${target} ${source} fault_risc_execution.S
         $<TARGET_OBJECTS:checkpoint_fault_risc_fixture>)
     teapot_configure_checkpoint_target(${target})
     target_compile_options(${target} PRIVATE -O2 -fno-pie)
     target_link_options(${target} PRIVATE -no-pie -Wl,-z,separate-code,--build-id=none)
 endfunction()
 
-teapot_fault_risc_executable(checkpoint_fault_risc_execution_test tests/fault_risc_execution.c)
+teapot_fault_risc_executable(checkpoint_fault_risc_execution_test fault_risc_execution.c)
 target_link_libraries(checkpoint_fault_risc_execution_test PRIVATE checkpoint)
 foreach(mode IN ITEMS off on)
     add_test(NAME checkpoint_fault_risc_execution_${mode} COMMAND checkpoint_fault_risc_execution_test ${mode})
@@ -36,7 +36,7 @@ foreach(mode IN ITEMS off on)
 endforeach()
 
 if(CHECKPOINT_ARCH_NAME STREQUAL "aarch64" AND TEAPOT_EXPERIMENTAL_AARCH64_BTI)
-    teapot_fault_risc_executable(checkpoint_fault_risc_bti_pac_test tests/fault_risc_execution.c)
+    teapot_fault_risc_executable(checkpoint_fault_risc_bti_pac_test fault_risc_execution.c)
     target_compile_definitions(checkpoint_fault_risc_bti_pac_test PRIVATE FAULT_RISC_TEST_BTI_PAC)
     target_link_libraries(checkpoint_fault_risc_bti_pac_test PRIVATE checkpoint)
     foreach(mode IN ITEMS off on)
@@ -46,11 +46,12 @@ if(CHECKPOINT_ARCH_NAME STREQUAL "aarch64" AND TEAPOT_EXPERIMENTAL_AARCH64_BTI)
 endif()
 
 if(TARGET checkpoint_nested_hashed)
-    teapot_fault_risc_executable(checkpoint_fault_risc_rollback_test tests/fault_risc_rollback.c)
-    target_sources(checkpoint_fault_risc_rollback_test PRIVATE tests/checkpoint_entry.S)
-    target_compile_definitions(checkpoint_fault_risc_rollback_test PRIVATE ENABLE_NESTED_SPECULATION ENABLE_HASHED_NESTED)
+    teapot_fault_risc_executable(checkpoint_fault_risc_rollback_test fault_risc_rollback.c)
+    target_sources(checkpoint_fault_risc_rollback_test PRIVATE checkpoint_entry.S)
+    target_compile_definitions(checkpoint_fault_risc_rollback_test PRIVATE
+        ENABLE_NESTED_SPECULATION ENABLE_HASHED_NESTED)
     if(TEAPOT_ENABLE_COVERAGE)
-        target_sources(checkpoint_fault_risc_rollback_test PRIVATE tests/coverage_provider.c)
+        target_sources(checkpoint_fault_risc_rollback_test PRIVATE coverage_provider.c)
     endif()
     target_link_libraries(checkpoint_fault_risc_rollback_test PRIVATE checkpoint_nested_hashed m dl)
     set(fault_risc_emulator "${CMAKE_CROSSCOMPILING_EMULATOR}")
@@ -69,7 +70,7 @@ if(TARGET checkpoint_nested_hashed)
                     "-DPROGRAM=$<TARGET_FILE:checkpoint_fault_risc_rollback_test>"
                     "-DEMULATOR=${fault_risc_emulator}"
                     "-DNESTED=${nested}" "-DREPLAY=${replay}" "-DMAPPED=${mapped}"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/fault_risc_compare.cmake")
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/fault_risc_compare.cmake")
                 set_tests_properties(${test} PROPERTIES TIMEOUT 60 LABELS "fault-risc;rollback;on-off-parity")
             endforeach()
         endforeach()
