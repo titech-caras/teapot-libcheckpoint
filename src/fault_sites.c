@@ -106,7 +106,7 @@ static uintptr_t fault_risc_high_bound(struct fault_risc_host_proof *proof) {
     if (pair.value == (UINT64_C(1) << 38) || pair.value == (UINT64_C(1) << 47) ||
             pair.value == (UINT64_C(1) << 56)) return (uintptr_t)pair.value;
 #endif
-    /* A64 has no approved query proving its active VA ceiling. */
+    /* On AArch64, no kernel query gives the end of the user address space. */
     return 0;
 }
 #endif
@@ -516,8 +516,8 @@ static const void *registry_records LIBCHECKPOINT_PROTECTED_SECTION_ALIGNED(8);
 static struct teapot_fault_low_policy low_policy LIBCHECKPOINT_PROTECTED_SECTION_ALIGNED(8);
 static uint64_t training_enabled LIBCHECKPOINT_PROTECTED_SECTION_ALIGNED(8);
 #ifdef ENABLE_FAULT_PUBLISHING
-/* The bounded queue serves the publisher only. Training-only runtimes keep
- * their reviewed pending-byte API and need no extra protected ring storage. */
+/* The bounded queue serves the publisher only. Training-only runtimes need
+ * no ring. */
 #define EVENT_RING_SIZE 256
 struct ring_event { size_t module, site; uint32_t ready; };
 static struct ring_event event_ring[EVENT_RING_SIZE] LIBCHECKPOINT_PROTECTED_SECTION_ALIGNED(8);
@@ -977,8 +977,6 @@ bool teapot_fault_next_pending(struct teapot_fault_event *event) {
     }
     return false;
 }
-struct teapot_fault_low_policy teapot_fault_current_low_policy(void) { return low_policy; }
-
 #ifdef ENABLE_FAULT_PUBLISHING
 /* The whole process is single-threaded. In particular an application signal
  * callback must not re-enter the rewriter/runtime's global scratch storage.

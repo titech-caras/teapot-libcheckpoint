@@ -500,9 +500,8 @@ void report_gadget(const char * gadget_desc, int gadget_type, uint64_t gadget_ad
     report_character('\n');
     report_flush();
 
-#ifdef SILENCE_GADGET_AFTER_FIRST_DISCOVERY
+    /* One report for each site. */
     make_report_call_nop(gadget_addr);
-#endif
 }
 
 #if defined(__x86_64__)

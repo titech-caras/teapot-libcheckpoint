@@ -11,14 +11,6 @@
 #include "config.h"
 #include "dift_support.h"
 
-//==========config===========
-//#define VERBOSE
-//#define VERBOSE_DBGINFO
-/* COVERAGE is supplied by TEAPOT_ENABLE_COVERAGE for fuzzing builds. */
-//#define TIME
-//===========================
-
-
 #define STR_HELPER(x) #x
 #define STR(x) STR_HELPER(x)
 
@@ -262,10 +254,6 @@ typedef __attribute__((aligned(CHECKPOINT_METADATA_SIZE))) struct checkpoint_met
 } checkpoint_metadata_t;
 
 typedef struct statistics {
-    struct {
-        uint64_t normal_time, spec_time, ckpt_time, rstr_time;
-    } rdtsc_runtime;
-
     uint64_t total_ckpt;
     uint64_t ckpt_depth[MAX_CHECKPOINTS];
     uint64_t rollback_reason[5];
@@ -293,7 +281,6 @@ extern uint32_t guard_list[GUARD_LIST_LEN];
 extern uint64_t checkpoint_cnt, instruction_cnt;
 extern uint64_t indirect_branch_flags_scratch;
 extern statistics_t simulation_statistics;
-extern uint64_t last_rdtsc;
 extern uint64_t libcheckpoint_enabled;
 
 extern volatile uint64_t in_restore_memlog;
@@ -310,7 +297,6 @@ LIBCHECKPOINT_PRESERVE_MOST void libcheckpoint_enable(int argc, char **argv);
 LIBCHECKPOINT_PRESERVE_MOST void libcheckpoint_disable();
 
 #ifdef TEAPOT_EXPERIMENTAL_AARCH64_BTI
-void libcheckpoint_prepare_aarch64_bti_components(void);
 void libcheckpoint_prepare_aarch64_bti_pac_components(void);
 #endif
 

@@ -1,14 +1,5 @@
 #include "checkpoint.h"
 
-.macro RDTSC_STAT
-	rdtsc
-	shlq	$32, %rdx
-	orq	%rdx, %rax
-	movq	%rax, %rdx
-	subq	last_rdtsc, %rax
-	movq	%rdx, last_rdtsc
-.endm
-
 .macro X64_SWITCH_TO_SCRATCHPAD_STACK
 	movq	%rsp, old_rsp
 	leaq	scratchpad+SCRATCHPAD_SIZE-8, %rsp
@@ -132,7 +123,6 @@
  */
 
 .macro COPY_DIFT_TAGS ckpt
-#ifdef ENABLE_DIFT
 	movaps	%xmm0, scratchpad
 	movaps	dift_reg_tags, %xmm0
 	movaps	%xmm0, CKPT_DIFT_REG_TAGS(\ckpt)
@@ -141,7 +131,6 @@
 	movaps	dift_reg_tags+32, %xmm0
 	movaps	%xmm0, CKPT_DIFT_REG_TAGS+32(\ckpt)
 	movaps	scratchpad, %xmm0
-#endif
 .endm
 
 .macro STORE_REGS_TO_CHECKPOINT ckpt
@@ -305,18 +294,11 @@ DEF_REPORT_GADGET_X64_PRESERVE TARGET
 	cmpb	$0, libcheckpoint_enabled
 	je	.Lskip_checkpoint\@
 
+	movq	checkpoint_cnt, %rax
+	cmpq	$MAX_CHECKPOINTS, %rax
+	jge	.Lskip_checkpoint\@
 #ifdef ENABLE_HASHED_NESTED
 #include "nested_x64.inc"
-#else
-	movq	checkpoint_cnt, %rax
-	testq	%rax, %rax
-	jnz	.Lif_should_checkpoint\@
-
-	movq	$1, max_checkpoints
-
-.Lif_should_checkpoint\@:
-	cmpq	max_checkpoints, %rax
-	jge	.Lskip_checkpoint\@
 #endif
 	incl	checkpoint_cnt
 
@@ -325,14 +307,6 @@ DEF_REPORT_GADGET_X64_PRESERVE TARGET
 	leaq	processor_extended_states, %rbx
 	shlq	$PROCESSOR_EXTENDED_STATE_SHIFT, %rax
 	addq	%rax, %rbx
-
-#ifdef TIME
-	RDTSC_STAT
-	xorq	%rdx, %rdx
-	cmpq	$1, checkpoint_cnt
-	setg	%dl
-	addq	%rax, simulation_statistics(,%rdx,8)
-#endif
 
 	SAVE_CHECKPOINT_VECTORS %rbx, \variant
 
@@ -382,13 +356,6 @@ DEF_REPORT_GADGET_X64_PRESERVE TARGET
 .Lno_normal_coverage\@:
 #endif
 
-#ifdef TIME
-	movq	%rax, %rbx
-	RDTSC_STAT
-	addq	%rax, simulation_statistics+16
-	movq	CKPT_RDX(%rbx), %rdx
-#endif
-
 	RESTORE_BOOTSTRAP_REGS_AND_JUMP checkpoint_target_metadata
 
 .Lskip_checkpoint\@:
@@ -435,14 +402,6 @@ restore_checkpoint_registers:
 	ldmxcsr	CKPT_MXCSR(%rax)
 
 	RESTORE_GPRS_FROM_CHECKPOINT %rax
-
-#ifdef TIME
-	movq	%rax, %rbx
-	RDTSC_STAT
-	addq	%rax, simulation_statistics+24
-	movq	%rbx, %rax
-	movq	CKPT_RDX(%rax), %rdx
-#endif
 
 	RESTORE_FLAGS_RAX_RBX_AND_JUMP %rax
 	.globl teapot_restore_registers_end

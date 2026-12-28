@@ -32,7 +32,6 @@ checkpoint_x64_vector_cases_probe:
 .Louter_transient:
 	testl %esi, %esi
 	js .Labort_outer
-	movq $2, max_checkpoints(%rip)
 	leaq .Linner_transient(%rip), %rax
 	movq %rax, checkpoint_target_metadata(%rip)
 	leaq .Linner_restored(%rip), %rax

@@ -1,4 +1,4 @@
-/* White-box C1 coverage, including replay at depth zero. The separately
+/* The fatal SIGILL of lp64-pure, including replay at depth zero. The separately
  * registered entry tests also fault after actual make_checkpoint_riscv64. */
 #define _GNU_SOURCE
 #undef NDEBUG

@@ -19,17 +19,7 @@
 	ldr	\reg, =\sym
 .endm
 
-.macro READ_TIMER_STAT result, addr, prev
-	mrs	\result, cntvct_el0
-	LOAD_ADDR \addr, last_rdtsc
-	ldr	\prev, [\addr]
-	sub	\prev, \result, \prev
-	str	\result, [\addr]
-	mov	\result, \prev
-.endm
-
 .macro SAVE_SIMD_STATE base
-#ifdef ENABLE_AARCH64_SIMD_STATE
 	stp	q0, q1, [\base, #0]
 	stp	q2, q3, [\base, #32]
 	stp	q4, q5, [\base, #64]
@@ -50,11 +40,9 @@
 	str	x17, [\base, #512]
 	mrs	x17, fpcr
 	str	x17, [\base, #520]
-#endif
 .endm
 
 .macro RESTORE_SIMD_STATE base
-#ifdef ENABLE_AARCH64_SIMD_STATE
 	ldp	q0, q1, [\base, #0]
 	ldp	q2, q3, [\base, #32]
 	ldp	q4, q5, [\base, #64]
@@ -75,7 +63,6 @@
 	msr	fpsr, x17
 	ldr	x17, [\base, #520]
 	msr	fpcr, x17
-#endif
 .endm
 
 .macro SAVE_BOOTSTRAP_REGS_FROM_SHADOW shadow
@@ -134,7 +121,6 @@
 .endm
 
 .macro COPY_DIFT_TAGS ckpt
-#ifdef ENABLE_DIFT
 	LOAD_ADDR x16, dift_reg_tags
 	ldp	x0, x1, [x16, #0]
 	stp	x0, x1, [\ckpt, #CKPT_DIFT_REG_TAGS]
@@ -142,7 +128,6 @@
 	stp	x0, x1, [\ckpt, #CKPT_DIFT_REG_TAGS + 16]
 	ldp	x0, x1, [x16, #32]
 	stp	x0, x1, [\ckpt, #CKPT_DIFT_REG_TAGS + 32]
-#endif
 .endm
 
 .macro RESTORE_FROM_TEMP target_offset
@@ -191,34 +176,6 @@ teapot_checkpoint_skip_jump:
 	ldr	x19, [\ckpt, #CKPT_AARCH64_X19]
 	LOAD_ADDR x16, checkpoint_target_metadata + \target_offset
 	ldr	x16, [x16]
-	TRUSTED_CONTINUATION
-.endm
-
-.macro RESTORE_FROM_CHECKPOINT ckpt
-	ldr	x17, [\ckpt, #CKPT_AARCH64_X16]
-	LOAD_ADDR x0, checkpoint_target_metadata + CHECKPOINT_TARGET_SCRATCH_REG_ADDR
-	str	x17, [x0]
-	ldr	x17, [\ckpt, #CKPT_AARCH64_SP]
-	mov	sp, x17
-	ldr	x17, [\ckpt, #CKPT_AARCH64_NZCV]
-	msr	nzcv, x17
-	ldp	x0, x1, [\ckpt, #CKPT_AARCH64_X0]
-	ldp	x2, x3, [\ckpt, #CKPT_AARCH64_X2]
-	ldp	x4, x5, [\ckpt, #CKPT_AARCH64_X4]
-	ldp	x6, x7, [\ckpt, #CKPT_AARCH64_X6]
-	ldp	x8, x9, [\ckpt, #CKPT_AARCH64_X8]
-	ldp	x10, x11, [\ckpt, #CKPT_AARCH64_X10]
-	ldp	x12, x13, [\ckpt, #CKPT_AARCH64_X12]
-	ldp	x14, x15, [\ckpt, #CKPT_AARCH64_X14]
-	ldr	x17, [\ckpt, #CKPT_AARCH64_X17]
-	ldp	x18, x19, [\ckpt, #CKPT_AARCH64_X18]
-	ldp	x20, x21, [\ckpt, #CKPT_AARCH64_X20]
-	ldp	x22, x23, [\ckpt, #CKPT_AARCH64_X22]
-	ldp	x24, x25, [\ckpt, #CKPT_AARCH64_X24]
-	ldp	x26, x27, [\ckpt, #CKPT_AARCH64_X26]
-	ldp	x28, x29, [\ckpt, #CKPT_AARCH64_X28]
-	ldr	x30, [\ckpt, #CKPT_AARCH64_X30]
-	ldr	x16, [\ckpt, #CKPT_RETURN_ADDRESS]
 	TRUSTED_CONTINUATION
 .endm
 
@@ -331,27 +288,16 @@ make_checkpoint_aarch64:
 	sub	sp, sp, #AARCH64_FRAME_SIZE
 	SAVE_BOOTSTRAP_REGS_FROM_SHADOW x17
 
-.Lmake_checkpoint_after_save_temp:
 	LOAD_ADDR x16, libcheckpoint_enabled
 	ldrb	w16, [x16]
 	cbz	w16, .Lskip_checkpoint
 
-#ifdef ENABLE_HASHED_NESTED
-#include "nested_aarch64.inc"
-#else
 	LOAD_ADDR x16, checkpoint_cnt
 	ldr	x0, [x16]
-	cbnz	x0, .Lif_should_checkpoint
-
-	LOAD_ADDR x16, max_checkpoints
-	mov	x17, #1
-	str	x17, [x16]
-
-.Lif_should_checkpoint:
-	LOAD_ADDR x16, max_checkpoints
-	ldr	x17, [x16]
-	cmp	x0, x17
+	cmp	x0, #MAX_CHECKPOINTS
 	b.ge	.Lskip_checkpoint
+#ifdef ENABLE_HASHED_NESTED
+#include "nested_aarch64.inc"
 #endif
 	LOAD_ADDR x16, checkpoint_cnt
 	add	x17, x0, #1
@@ -366,19 +312,6 @@ make_checkpoint_aarch64:
 	add	x19, x19, x0, lsl #CHECKPOINT_METADATA_SHIFT
 	STORE_REGS_TO_CHECKPOINT x19
 	FIXUP_CHECKPOINT_FIXED_REGS x19
-
-#ifdef TIME
-	READ_TIMER_STAT x1, x2, x3
-	LOAD_ADDR x2, checkpoint_cnt
-	ldr	x2, [x2]
-	cmp	x2, #1
-	cset	x2, gt
-	LOAD_ADDR x3, simulation_statistics
-	add	x3, x3, x2, lsl #3
-	ldr	x4, [x3]
-	add	x4, x4, x1
-	str	x4, [x3]
-#endif
 
 	COPY_DIFT_TAGS x19
 
@@ -414,14 +347,6 @@ make_checkpoint_aarch64:
 .Lno_normal_coverage:
 #endif
 
-#ifdef TIME
-	READ_TIMER_STAT x1, x2, x3
-	LOAD_ADDR x2, simulation_statistics + 16
-	ldr	x3, [x2]
-	add	x3, x3, x1
-	str	x3, [x2]
-#endif
-
 	RESTORE_FROM_CHECKPOINT_TARGET x19, CHECKPOINT_TARGET_TRAMPOLINE_ADDR
 
 .Lskip_checkpoint:
@@ -438,27 +363,17 @@ restore_checkpoint_registers:
 	.cfi_startproc
 	LOAD_ADDR x16, checkpoint_cnt
 	ldr	x0, [x16]
-	LOAD_ADDR x16, checkpoint_metadata
-	add	x16, x16, x0, lsl #CHECKPOINT_METADATA_SHIFT
+	LOAD_ADDR x19, checkpoint_metadata
+	add	x19, x19, x0, lsl #CHECKPOINT_METADATA_SHIFT
 
 	LOAD_ADDR x1, processor_extended_states
 	add	x1, x1, x0, lsl #PROCESSOR_EXTENDED_STATE_SHIFT
 	RESTORE_SIMD_STATE x1
 
-#ifdef TIME
-	mov	x19, x16
-	READ_TIMER_STAT x0, x1, x2
-	LOAD_ADDR x1, simulation_statistics + 24
-	ldr	x2, [x1]
-	add	x2, x2, x0
-	str	x2, [x1]
-	mov	x16, x19
-#endif
-
-	ldr	x17, [x16, #CKPT_RETURN_ADDRESS]
+	ldr	x17, [x19, #CKPT_RETURN_ADDRESS]
 	LOAD_ADDR x0, checkpoint_target_metadata + CHECKPOINT_TARGET_RETURN_ADDR
 	str	x17, [x0]
-	RESTORE_FROM_CHECKPOINT x16
+	RESTORE_FROM_CHECKPOINT_TARGET x19, CHECKPOINT_TARGET_RETURN_ADDR
 	.globl teapot_restore_registers_end
 teapot_restore_registers_end:
 .Lrestore_checkpoint_registers_end:

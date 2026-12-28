@@ -194,23 +194,19 @@ if(BUILD_TESTING)
         COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/dift_layout_range_limit.cmake")
     add_test(NAME checkpoint_optional_zlib_required
         COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/optional_zlib_required.cmake")
-    if(CMAKE_NM)
-        foreach(archive IN ITEMS checkpoint checkpoint_nested_hashed checkpoint_dift_zlib_wrappers)
-            if(NOT TARGET ${archive})
-                continue()
-            endif()
-            set(runtime OFF)
-            if(archive MATCHES "^checkpoint(_nested_hashed)?$")
-                set(runtime ON)
-            endif()
-            add_test(NAME ${archive}_protected_globals
-                COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}" "-DLIBRARY=$<TARGET_FILE:${archive}>"
-                    "-DRUNTIME=${runtime}"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_protected_globals.cmake")
-        endforeach()
-    else()
-        message(WARNING "CMAKE_NM is not set; the protected-globals tests are not registered")
-    endif()
+    foreach(archive IN ITEMS checkpoint checkpoint_nested_hashed checkpoint_dift_zlib_wrappers)
+        if(NOT TARGET ${archive})
+            continue()
+        endif()
+        set(runtime OFF)
+        if(archive MATCHES "^checkpoint(_nested_hashed)?$")
+            set(runtime ON)
+        endif()
+        add_test(NAME ${archive}_protected_globals
+            COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}" "-DLIBRARY=$<TARGET_FILE:${archive}>"
+                "-DRUNTIME=${runtime}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_protected_globals.cmake")
+    endforeach()
 
     # The start-up contract check (runtime_contract.h). Each program links the
     # runtime with one module record built with DEFINITIONS, or with none, and
@@ -330,12 +326,10 @@ if(BUILD_TESTING)
             # A coverage archive leaves its callbacks undefined, with no weak
             # fallback, so that a link without a provider fails; an ordinary
             # archive does not refer to them.
-            if(CMAKE_NM)
-                add_test(NAME ${archive}_coverage_references
-                    COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}" "-DLIBRARY=$<TARGET_FILE:${archive}>"
-                        "-DENABLED=${TEAPOT_ENABLE_COVERAGE}"
-                        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_coverage_references.cmake")
-            endif()
+            add_test(NAME ${archive}_coverage_references
+                COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}" "-DLIBRARY=$<TARGET_FILE:${archive}>"
+                    "-DENABLED=${TEAPOT_ENABLE_COVERAGE}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_coverage_references.cmake")
         endif()
     endforeach()
 
@@ -526,9 +520,6 @@ if(BUILD_TESTING)
         teapot_configure_checkpoint_target(checkpoint_riscv_pure_sigill_test)
         target_link_options(checkpoint_riscv_pure_sigill_test PRIVATE
             -Wl,--wrap=fprintf -Wl,--wrap=strsignal -Wl,--wrap=sigaction)
-        add_library(checkpoint_riscv_pure_fcsr_fixture OBJECT tests/riscv_pure_illegal.S)
-        teapot_configure_checkpoint_target(checkpoint_riscv_pure_fcsr_fixture)
-        target_compile_definitions(checkpoint_riscv_pure_fcsr_fixture PRIVATE TEST_PURE_FCSR_ONLY)
         add_test(NAME checkpoint_riscv_pure_sigill COMMAND checkpoint_riscv_pure_sigill_test)
         set_tests_properties(checkpoint_riscv_pure_sigill PROPERTIES TIMEOUT 30)
     endif()
@@ -589,7 +580,7 @@ if(BUILD_TESTING)
             tests/checkpoint_entry.c tests/checkpoint_entry.S tests/contract_module_record.c
             ${entry_runtime_sources})
         teapot_configure_checkpoint_target(${entry_test})
-        target_compile_definitions(${entry_test} PRIVATE TIME COVERAGE)
+        target_compile_definitions(${entry_test} PRIVATE COVERAGE)
         # COVERAGE runtimes require their coverage callbacks.
         target_sources(${entry_test} PRIVATE tests/coverage_provider.c)
         target_compile_definitions(${entry_test} PRIVATE COVERAGE_PROVIDER_WITHOUT_GUARD)
@@ -621,7 +612,7 @@ if(BUILD_TESTING)
                 set_tests_properties(checkpoint_entry_${mode}_riscv64_float PROPERTIES TIMEOUT 10)
             endif()
         endif()
-        foreach(check IN ITEMS capacity timing storage memlog memlog-validation memlog-overlap memlog-order queued-tags coverage
+        foreach(check IN ITEMS capacity storage memlog memlog-validation memlog-overlap memlog-order queued-tags coverage
                                assertions)
             add_test(NAME checkpoint_entry_${mode}_${check}
                 COMMAND ${entry_test} ${check})
@@ -667,6 +658,8 @@ if(BUILD_TESTING)
                     COMMAND ${entry_test} memlog-mte)
                 set_tests_properties(checkpoint_entry_${mode}_memlog-mte PROPERTIES TIMEOUT 10)
             endif()
+            add_test(NAME checkpoint_entry_${mode}_fpcr COMMAND ${entry_test} fpcr)
+            set_tests_properties(checkpoint_entry_${mode}_fpcr PROPERTIES TIMEOUT 10)
             add_test(NAME checkpoint_entry_${mode}_report
                 COMMAND ${entry_test} report)
             set_tests_properties(checkpoint_entry_${mode}_report PROPERTIES TIMEOUT 10)

@@ -1,5 +1,4 @@
-# Persistent registrations for the reviewed v4 executable/template fixtures.
-# These are test-only targets, not runtime archive sources or installed exports.
+# Tests of the adaptive prechecks on AArch64 and RISC-V.
 add_library(checkpoint_fault_risc_template_bridge_lib SHARED tests/fault_risc_template_bridge.c)
 target_include_directories(checkpoint_fault_risc_template_bridge_lib PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_options(checkpoint_fault_risc_template_bridge_lib PRIVATE -UNDEBUG -fno-stack-protector)
@@ -14,11 +13,10 @@ if(NOT TEAPOT_ENABLE_FAULT_PUBLISHING OR NOT CHECKPOINT_ARCH_NAME MATCHES "^(aar
     return()
 endif()
 
-# Exact retained emitter/printer output. Python discovery regenerates both
-# fixtures and compares all text after canonicalizing only generated UUIDs.
+# Printed output of Teapot, kept as it is (tests/fixtures/fault-risc/README.md).
 add_library(checkpoint_fault_risc_fixture OBJECT "tests/fixtures/fault-risc/${CHECKPOINT_ARCH_NAME}.S")
 if(CHECKPOINT_ARCH_NAME STREQUAL "riscv64")
-    # Required only for this checked-in v4 fixture. Never a runtime/global flag.
+    # As for every program with adaptive prechecks.
     target_compile_options(checkpoint_fault_risc_fixture PRIVATE -Wa,--no-pad-sections)
 endif()
 
@@ -59,8 +57,7 @@ if(TARGET checkpoint_nested_hashed)
     if(CHECKPOINT_ARCH_NAME STREQUAL "aarch64" AND fault_risc_emulator)
         list(GET fault_risc_emulator 0 fault_risc_emulator_program)
         if(fault_risc_emulator_program MATCHES "(^|/)qemu-aarch64$")
-            # The existing A64 runtime needs both 8-MiB stack halves. This is
-            # the retained fixture's QEMU stack argument, not a product change.
+            # 8 MiB of stack for the program and 8 MiB for saved registers.
             list(INSERT fault_risc_emulator 1 -s 16777216)
         endif()
     endif()

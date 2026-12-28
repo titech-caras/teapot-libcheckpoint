@@ -23,15 +23,6 @@
 	addi	\reg, \reg, \offset
 .endm
 
-.macro RDTIME_STAT result, addr, prev
-	rdtime	\result
-	LOAD_ADDR \addr, last_rdtsc
-	ld	\prev, 0(\addr)
-	sub	\prev, \result, \prev
-	sd	\result, 0(\addr)
-	mv	\result, \prev
-.endm
-
 .macro SAVE_FLOAT_STATE base, temp
 #ifdef ENABLE_RISCV_FLOAT_STATE
 	fsd	f0, 0(\base)
@@ -187,7 +178,6 @@
 .endm
 
 .macro COPY_DIFT_TAGS ckpt
-#ifdef ENABLE_DIFT
 	LOAD_ADDR t1, dift_reg_tags
 	ld	t2, 0(t1)
 	sd	t2, CKPT_DIFT_REG_TAGS(\ckpt)
@@ -201,7 +191,6 @@
 	sd	t2, CKPT_DIFT_REG_TAGS + 32(\ckpt)
 	ld	t2, 40(t1)
 	sd	t2, CKPT_DIFT_REG_TAGS + 40(\ckpt)
-#endif
 .endm
 
 .macro RESTORE_FROM_TEMP target_offset
@@ -266,46 +255,6 @@ teapot_checkpoint_skip_jump:
 	jr	t0
 .endm
 
-.macro RESTORE_FROM_CHECKPOINT ckpt
-	ld	t1, CKPT_RISCV_X5(\ckpt)
-	LOAD_ADDR_OFFSET t2, checkpoint_target_metadata, CHECKPOINT_TARGET_SCRATCH_REG_ADDR
-	sd	t1, 0(t2)
-	ld	t1, CKPT_RISCV_X2(\ckpt)
-	mv	sp, t1
-	ld	ra, CKPT_RISCV_X1(\ckpt)
-	ld	gp, CKPT_RISCV_X3(\ckpt)
-	ld	tp, CKPT_RISCV_X4(\ckpt)
-	ld	t1, CKPT_RISCV_X6(\ckpt)
-	ld	t2, CKPT_RISCV_X7(\ckpt)
-	ld	s0, CKPT_RISCV_X8(\ckpt)
-	ld	s1, CKPT_RISCV_X9(\ckpt)
-	ld	a0, CKPT_RISCV_X10(\ckpt)
-	ld	a1, CKPT_RISCV_X11(\ckpt)
-	ld	a2, CKPT_RISCV_X12(\ckpt)
-	ld	a3, CKPT_RISCV_X13(\ckpt)
-	ld	a4, CKPT_RISCV_X14(\ckpt)
-	ld	a5, CKPT_RISCV_X15(\ckpt)
-	ld	a6, CKPT_RISCV_X16(\ckpt)
-	ld	a7, CKPT_RISCV_X17(\ckpt)
-	ld	s2, CKPT_RISCV_X18(\ckpt)
-	ld	s3, CKPT_RISCV_X19(\ckpt)
-	ld	s4, CKPT_RISCV_X20(\ckpt)
-	ld	s5, CKPT_RISCV_X21(\ckpt)
-	ld	s6, CKPT_RISCV_X22(\ckpt)
-	ld	s7, CKPT_RISCV_X23(\ckpt)
-	ld	s8, CKPT_RISCV_X24(\ckpt)
-	ld	s9, CKPT_RISCV_X25(\ckpt)
-	ld	s10, CKPT_RISCV_X26(\ckpt)
-	ld	s11, CKPT_RISCV_X27(\ckpt)
-	ld	t3, CKPT_RISCV_X28(\ckpt)
-	ld	t4, CKPT_RISCV_X29(\ckpt)
-	ld	t5, CKPT_RISCV_X30(\ckpt)
-	ld	t6, CKPT_RISCV_X31(\ckpt)
-	LOAD_ADDR_OFFSET t0, checkpoint_target_metadata, CHECKPOINT_TARGET_RETURN_ADDR
-	ld	t0, 0(t0)
-	jr	t0
-.endm
-
 .macro DEF_RESTORE_CHECKPOINT name, reason
 	.globl	restore_checkpoint_\name
 	.p2align	2
@@ -348,27 +297,16 @@ make_checkpoint_riscv64:
 	addi	sp, sp, -RISCV_FRAME_SIZE
 	SAVE_BOOTSTRAP_REGS_FROM_FIRST_SPILL
 
-.Lmake_checkpoint_after_save_temp:
-
 	LOAD_ADDR t0, libcheckpoint_enabled
 	lbu	t0, 0(t0)
 	beqz	t0, .Lskip_checkpoint
 
-#ifdef ENABLE_HASHED_NESTED
-#include "nested_riscv64.inc"
-#else
 	LOAD_ADDR t0, checkpoint_cnt
 	ld	t2, 0(t0)
-	bnez	t2, .Lif_should_checkpoint
-
-	LOAD_ADDR t0, max_checkpoints
-	li	t1, 1
-	sd	t1, 0(t0)
-
-.Lif_should_checkpoint:
-	LOAD_ADDR t0, max_checkpoints
-	ld	t1, 0(t0)
+	li	t1, MAX_CHECKPOINTS
 	bge	t2, t1, .Lskip_checkpoint
+#ifdef ENABLE_HASHED_NESTED
+#include "nested_riscv64.inc"
 #endif
 	LOAD_ADDR t0, checkpoint_cnt
 	addi	t1, t2, 1
@@ -377,23 +315,6 @@ make_checkpoint_riscv64:
 	LOAD_ADDR t0, processor_extended_states
 	slli	t1, t2, PROCESSOR_EXTENDED_STATE_SHIFT
 	add	t0, t0, t1
-
-#ifdef TIME
-	RDTIME_STAT t1, t3, t4
-	LOAD_ADDR t3, checkpoint_cnt
-	ld	t3, 0(t3)
-	li	t4, 0
-	li	t5, 1
-	ble	t3, t5, .Lnormal_time
-	li	t4, 1
-.Lnormal_time:
-	LOAD_ADDR t5, simulation_statistics
-	slli	t4, t4, 3
-	add	t5, t5, t4
-	ld	t6, 0(t5)
-	add	t6, t6, t1
-	sd	t6, 0(t5)
-#endif
 
 	SAVE_FLOAT_STATE t0, t1
 
@@ -437,14 +358,6 @@ make_checkpoint_riscv64:
 .Lno_normal_coverage:
 #endif
 
-#ifdef TIME
-	RDTIME_STAT t1, t3, t4
-	LOAD_ADDR_OFFSET t3, simulation_statistics, 16
-	ld	t4, 0(t3)
-	add	t4, t4, t1
-	sd	t4, 0(t3)
-#endif
-
 	RESTORE_FROM_CHECKPOINT_TARGET s0, CHECKPOINT_TARGET_TRAMPOLINE_ADDR
 
 .Lskip_checkpoint:
@@ -461,29 +374,19 @@ restore_checkpoint_registers:
 	.cfi_startproc
 	LOAD_ADDR t0, checkpoint_cnt
 	ld	t2, 0(t0)
-	LOAD_ADDR t0, checkpoint_metadata
+	LOAD_ADDR s0, checkpoint_metadata
 	slli	t1, t2, CHECKPOINT_METADATA_SHIFT
-	add	t0, t0, t1
+	add	s0, s0, t1
 
 	LOAD_ADDR t1, processor_extended_states
 	slli	t2, t2, PROCESSOR_EXTENDED_STATE_SHIFT
 	add	t1, t1, t2
 	RESTORE_FLOAT_STATE t1, t2
 
-#ifdef TIME
-	mv	s0, t0
-	RDTIME_STAT t1, t3, t4
-	LOAD_ADDR_OFFSET t3, simulation_statistics, 24
-	ld	t4, 0(t3)
-	add	t4, t4, t1
-	sd	t4, 0(t3)
-	mv	t0, s0
-#endif
-
-	ld	t1, CKPT_RETURN_ADDRESS(t0)
+	ld	t1, CKPT_RETURN_ADDRESS(s0)
 	LOAD_ADDR_OFFSET t2, checkpoint_target_metadata, CHECKPOINT_TARGET_RETURN_ADDR
 	sd	t1, 0(t2)
-	RESTORE_FROM_CHECKPOINT t0
+	RESTORE_FROM_CHECKPOINT_TARGET s0, CHECKPOINT_TARGET_RETURN_ADDR
 	.globl teapot_restore_registers_end
 teapot_restore_registers_end:
 .Lrestore_checkpoint_registers_end:

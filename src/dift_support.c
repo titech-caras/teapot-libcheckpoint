@@ -205,8 +205,8 @@ static const struct mapped_range dift_app_ranges[] = {
  * tags, yet the kernel hands it out once the application window above it is
  * full. On riscv64-sv39 the gap [0x2effffa000, 0x2fffffa000), partner of
  * ASan's shadow gap, lies right below the tags of the top 4 GiB window, which
- * ASan's 1 MiB-aligned regions fill at half density: 734.vpr_r's heap reached
- * the gap and its first tag copy there faulted. Make such gaps inaccessible,
+ * ASan's 1 MiB-aligned regions fill at half density: a large heap reaches the
+ * gap, and its first tag copy there faults. Make such gaps inaccessible,
  * so mmap continues into the tagged application range below. A gap the
  * process already uses is left as it is.
  */

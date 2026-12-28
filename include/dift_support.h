@@ -7,9 +7,7 @@
 
 #include "config.h"
 
-#define ENABLE_DIFT
-
-// The FPGA card's DIFT label encoding, so report tags mean the same on both.
+// The encoding of the labels in reports.
 #define TAG_ATTACKER 1
 #define TAG_ATTACKER_INDIRECT 4
 #define TAG_SECRET 2

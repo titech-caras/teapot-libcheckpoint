@@ -1,7 +1,3 @@
-	LOAD_ADDR t0, checkpoint_cnt
-	ld t2, 0(t0)
-	li t1, MAX_CHECKPOINTS
-	bge t2, t1, .Lskip_checkpoint
 	LOAD_ADDR t0, checkpoint_target_metadata
 	ld t1, CHECKPOINT_TARGET_BRANCH_COUNTER_ADDR(t0)
 	lbu t3, CHECKPOINT_TARGET_OUTCOME(t0)

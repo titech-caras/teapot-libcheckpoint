@@ -174,9 +174,7 @@ set(_contract_runtime
     "guard_list_len|GUARD_LIST_LEN"
     "checkpoint_metadata_size|CHECKPOINT_METADATA_SIZE"
     "target_metadata_size|CHECKPOINT_TARGET_METADATA_SIZE"
-    "verbose|LCK_VERBOSE"
-    "time|LCK_TIME"
-    "branch_exec_count|LCK_BRANCH_EXEC_COUNT")
+    "verbose|LCK_VERBOSE")
 
 # In the bit order of runtime_contract.h; "-" is a free bit.
 set(_contract_capability_names
@@ -196,16 +194,6 @@ function(_libcheckpoint_contract_probe_source out)
 #define LCK_VERBOSE 1
 #else
 #define LCK_VERBOSE 0
-#endif
-#ifdef TIME
-#define LCK_TIME 1
-#else
-#define LCK_TIME 0
-#endif
-#ifdef ENABLE_HASHED_NESTED
-#define LCK_BRANCH_EXEC_COUNT 1
-#else
-#define LCK_BRANCH_EXEC_COUNT 0
 #endif
 #ifdef COVERAGE
 #define LCK_COVERAGE 1

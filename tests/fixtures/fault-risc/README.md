@@ -1,27 +1,13 @@
-# Generated v4 executable fixtures
+# Printed programs with adaptive prechecks
 
-These exact ordinary-printer/prepared outputs contain two whole-instruction
-sites: destination bootstrap followed by original-input dead scratch. The RV
-fixture starts with the input's existing compressed NOP, placing the sites at
-halfword addresses; no alignment NOP was added. All relocation-bearing RV stub
-instructions are inside the owned norvc/norelax scope, and the dedicated object
-target alone uses `-Wa,--no-pad-sections`.
+`aarch64.S` and `riscv64.S` are output of Teapot for a small function with two
+loads that get a check: the first one uses its own destination as a scratch
+register, the second one a register that is free there. In `riscv64.S` a
+compressed NOP of the input comes first, so that the loads are at halfword
+addresses.
 
-The retained reviewed l6 outputs had these SHA-256 identities:
-
-- AArch64: `6b0f7ab46f90e9950674a3795f737a55df54950333feda39f556771e7c1c45de`
-- RV64: `8b5021c168487283bce94c2abbc1860abb37be08ea80fadc95474117af1240db`
-
-These are retained fixtures, not an automatically regenerated mirror of the
-current emitter/printer. An encoder/emitter change must update them
-intentionally and pass the runtime tests.
-
-CMake builds these checked-in files without requiring Teapot or a printer at
-runtime-library build time. Publishing-enabled RISC CTest lanes run execution
-ON/OFF, A64's manual-policy PAC/BTI variant in the configured BTI lane and, when checkpoint_nested_hashed is built,
-eight real rollback combinations with exact ON/OFF output comparison. The QEMU
-A64 rollback fixture uses its retained 16-MiB guest stack argument. These tests
-do not establish native cache/migration, full backend BTI activation or full ASan.
-The rollback fixture honors MTE's existing no-ASan-poison policy and manually
-initializes/protects its copy bounds in the configured BTI lane. Those fixture
-adaptations do not change production runtime policy or forwarding behavior.
+The tests are thus built without Teapot. Nothing updates these files: a change
+of the emitted checks needs new ones. They are built with
+`TEAPOT_ENABLE_FAULT_PUBLISHING=ON` and run with the checks on and off; with
+`TEAPOT_BUILD_NESTED_RUNTIME=ON`, eight rollback cases compare the output of both.
+They do not cover ASan or moving between CPUs.

@@ -39,8 +39,6 @@ static long seed_syscall(long number, long a, long b, long c, long d) {
 }
 
 void teapot_nested_seed_init(int argc, char **argv) {
-    extern uint64_t max_checkpoints;
-    max_checkpoints = MAX_CHECKPOINTS;
     const char *override = getenv("TEAPOT_NESTED_SEED");
     if (override) {
         teapot_nested_seed_word = strtoull(override, NULL, 16);

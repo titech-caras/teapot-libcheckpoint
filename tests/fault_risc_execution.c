@@ -20,9 +20,6 @@
 extern const struct teapot_fault_site_table __start_teapot_fault_sites;
 extern const char __start_teapot_protected_bss[], __stop_teapot_protected_bss[];
 extern void fault_risc_execute(const uint64_t *, uint64_t[14], uint64_t);
-#ifdef FAULT_RISC_TEST_INTERNAL_MAPS
-extern void fault_risc_dump_maps_for_test(const struct teapot_fault_site_table *);
-#endif
 __attribute__((noreturn)) void restore_checkpoint_SIGSEGV(void) { _exit(88); }
 static sigjmp_buf restart;
 static volatile sig_atomic_t copied_fault, signals_seen;
@@ -180,9 +177,6 @@ int main(int argc,char **argv) {
     }
 #endif
     malformed();
-#ifdef FAULT_RISC_TEST_INTERNAL_MAPS
-    fault_risc_dump_maps_for_test(&__start_teapot_fault_sites);
-#endif
     const struct libcheckpoint_contract_record record={
         .magic=LIBCHECKPOINT_CONTRACT_MAGIC,.version=LIBCHECKPOINT_CONTRACT_VERSION,
         .kind=LIBCHECKPOINT_CONTRACT_KIND_MODULE,.header_size=sizeof(record),

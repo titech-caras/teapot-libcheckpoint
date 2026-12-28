@@ -16,7 +16,6 @@
 #include "nested_policy.h"
 #include "signal_handler.h"
 
-extern uint64_t max_checkpoints;
 extern uintptr_t checkpoint_target_metadata[CHECKPOINT_TARGET_METADATA_SIZE / 8];
 extern int checkpoint_entry_probe(void *stack_top);
 extern int checkpoint_rollback_probe(void *stack_top);
@@ -65,7 +64,6 @@ static uint32_t branch_site;
 /* Each independent entry/rollback probe needs a fresh branch history. */
 void checkpoint_test_reset_site(void) {
     memset(&branch_site, 0, sizeof(branch_site));
-    max_checkpoints = MAX_CHECKPOINTS;
 }
 static void *stack_top;
 static unsigned poisoned_ranges;
@@ -83,7 +81,7 @@ extern __attribute__((noreturn)) void __real_restore_checkpoint(int reason);
 __attribute__((noreturn)) void __wrap_restore_checkpoint(int reason) {
     if (pure_sigill_kind) {
         ++*pure_rollback_calls;
-        _exit(93);  /* Any soft rollback is a failed C1 test, never success. */
+        _exit(93);  /* A rollback would hide the instruction. */
     }
     __real_restore_checkpoint(reason);
 }
@@ -557,12 +555,11 @@ static void check_storage(void) {
         {checkpoint_target_metadata, sizeof(checkpoint_target_metadata), 16, false},
         {guard_list, sizeof(guard_list), 16, true},
         {scratchpad, sizeof(scratchpad), 16, true},
-        {&max_checkpoints, sizeof(max_checkpoints), 8, true},
     };
     uintptr_t start = (uintptr_t)__start_teapot_protected_bss;
     uintptr_t end = (uintptr_t)__stop_teapot_protected_bss;
     uintptr_t packed_start = (uintptr_t)memory_history;
-    uintptr_t packed_end = (uintptr_t)&max_checkpoints + sizeof(max_checkpoints);
+    uintptr_t packed_end = (uintptr_t)scratchpad + sizeof(scratchpad);
     /* The rollback objects are still packed. The protected section also holds
      * private startup scratch even with training compiled out, and training
      * adds whole-page immutable pools. Their size/alignment/NOBITS properties
@@ -570,7 +567,7 @@ static void check_storage(void) {
      * may put that storage before or after this packed interval; neither
      * section endpoint is necessarily a rollback-object endpoint. */
     assert(packed_end - packed_start == sizeof(memory_history) + sizeof(checkpoint_target_metadata) +
-           sizeof(guard_list) + sizeof(scratchpad) + sizeof(max_checkpoints));
+           sizeof(guard_list) + sizeof(scratchpad));
     assert(start <= packed_start && packed_end <= end);
     uintptr_t cursor = packed_start;
     for (size_t i = 0; i < sizeof(objects) / sizeof(objects[0]); i++) {
@@ -616,11 +613,10 @@ static void check_capacity(void) {
     checkpoint_test_reset_site();
 #ifndef ENABLE_HASHED_NESTED
     branch_site = UINT32_MAX;
-    max_checkpoints = 0;  /* The single-level root initializes the limit. */
 #endif
     checkpoint_cnt = 0;
     assert(checkpoint_entry_probe(stack_top) == 1);
-    assert(checkpoint_cnt == 1 && max_checkpoints == MAX_CHECKPOINTS);
+    assert(checkpoint_cnt == 1);
 #if defined(__aarch64__)
     assert(checkpoint_metadata[0].registers.x16 == 0x1640);
     assert(checkpoint_metadata[0].registers.x17 == 0x1740);
@@ -647,42 +643,25 @@ static void check_capacity(void) {
     assert(checkpoint_cnt == 0);
 }
 
-static void check_timing(void) {
 #if defined(__aarch64__)
-    uint64_t original_fpcr;
-    __asm__ volatile("mrs %0, fpcr" : "=r"(original_fpcr));
-    const uint64_t fpcr_values[] = {0, UINT64_C(1) << 22};
-#else
-    const uint64_t fpcr_values[] = {0};
-#endif
-    for (size_t i = 0; i < sizeof(fpcr_values) / sizeof(fpcr_values[0]); i++) {
+/* A checkpoint keeps the floating-point control register of the program. */
+static void check_fpcr(void) {
+    uint64_t original, restored;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(original));
+    const uint64_t values[] = {0, UINT64_C(1) << 22};
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
         for (unsigned depth = 0; depth < MAX_CHECKPOINTS; depth++) {
-#if defined(__aarch64__)
-            __asm__ volatile("msr fpcr, %0" :: "r"(fpcr_values[i]));
-#endif
-            memset(&simulation_statistics, 0, sizeof(simulation_statistics));
-            last_rdtsc = 0;
+            __asm__ volatile("msr fpcr, %0" :: "r"(values[i]));
             checkpoint_test_reset_site();
             checkpoint_cnt = depth;
             assert(checkpoint_entry_probe(stack_top) == 1);
-            if ((simulation_statistics.rdtsc_runtime.normal_time != 0) != (depth == 0) ||
-                    (simulation_statistics.rdtsc_runtime.spec_time != 0) != (depth != 0)) {
-                fprintf(stderr, "depth=%u fpcr=%" PRIx64 " normal=%" PRIu64 " nested=%" PRIu64 "\n",
-                        depth, fpcr_values[i], simulation_statistics.rdtsc_runtime.normal_time,
-                        simulation_statistics.rdtsc_runtime.spec_time);
-                abort();
-            }
-#if defined(__aarch64__)
-            uint64_t restored_fpcr;
-            __asm__ volatile("mrs %0, fpcr" : "=r"(restored_fpcr));
-            assert(restored_fpcr == fpcr_values[i]);
-#endif
+            __asm__ volatile("mrs %0, fpcr" : "=r"(restored));
+            assert(restored == values[i]);
         }
     }
-#if defined(__aarch64__)
-    __asm__ volatile("msr fpcr, %0" :: "r"(original_fpcr));
-#endif
+    __asm__ volatile("msr fpcr, %0" :: "r"(original));
 }
+#endif
 
 int main(int argc, char **argv) {
     assert(argc == 2);
@@ -704,8 +683,10 @@ int main(int argc, char **argv) {
     libcheckpoint_enabled = true;
     if (strcmp(argv[1], "capacity") == 0)
         check_capacity();
-    else if (strcmp(argv[1], "timing") == 0)
-        check_timing();
+#if defined(__aarch64__)
+    else if (strcmp(argv[1], "fpcr") == 0)
+        check_fpcr();
+#endif
     else if (strcmp(argv[1], "storage") == 0)
         check_storage();
     else if (strcmp(argv[1], "memlog") == 0)

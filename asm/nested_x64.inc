@@ -5,9 +5,6 @@
  * a root mispredicts when the low max(k-j, 0) bits of its count are zero; a
  * nested visit is allowed on every visit while k <= j, else once per sub-bucket
  * of 2^(k-j) visits at a hashed position. j = 0 is the power-of-two schedule. */
-	movq checkpoint_cnt, %rax
-	cmpq $MAX_CHECKPOINTS, %rax
-	jge .Lskip_checkpoint\@
 	pushq %rcx
 	pushq %rdx
 	pushq %rsi

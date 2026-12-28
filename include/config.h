@@ -9,15 +9,9 @@
 #define MAX_CHECKPOINTS 1
 #endif
 
-#define SILENCE_GADGET_AFTER_FIRST_DISCOVERY
-
 /* The speculation budget (ROB_LEN) is Teapot's alone: its restore points
  * compare the instruction count against teapot/configs/runtime.py. The
  * runtime never reads it, so -DROB_LEN here changes nothing. */
-
-#if defined(__aarch64__)
-#define ENABLE_AARCH64_SIMD_STATE
-#endif
 
 #ifndef __ASSEMBLER__
 /* Protected objects must have size/alignment divisible by eight so poisoning
@@ -45,11 +39,11 @@
     defined(__riscv_zdinx) || defined(__riscv_zhinx) || defined(__riscv_zhinxmin) || \
     defined(__riscv_zba) || defined(__riscv_zbb) || defined(__riscv_zbc) || defined(__riscv_zbs) || \
     defined(__riscv_zbkb) || defined(__riscv_zbkc) || defined(__riscv_zbkx)
-#error "lp64-pure requires the approved IMAC/Zicsr/Zifencei/Zicond ISA without FP, vector or B"
+#error "lp64-pure allows IMAC/Zicsr/Zifencei/Zicond only, without FP, vector or B"
 #endif
 #if !defined(__riscv_mul) || !defined(__riscv_atomic) || !defined(__riscv_compressed) || \
     !defined(__riscv_zicsr) || !defined(__riscv_zifencei) || !defined(__riscv_zicond)
-#error "lp64-pure requires the published default IMAC/Zicsr/Zifencei/Zicond baseline"
+#error "lp64-pure requires IMAC/Zicsr/Zifencei/Zicond"
 #endif
 #endif
 

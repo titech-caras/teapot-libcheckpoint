@@ -1,5 +1,5 @@
 /* Test-only interposition. Validate the real kernel event at the independently
- * encoded probe, then enter the unmodified production C1 handler. */
+ * encoded probe, then enter the runtime's handler. */
 #pragma once
 #include <stdint.h>
 #include <signal.h>

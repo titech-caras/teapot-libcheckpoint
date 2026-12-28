@@ -191,7 +191,6 @@ long teapot_fault_x64_mprotect(void *address, size_t length, int protection)
 /* At a trusted non-speculative safe point with signals blocked. Claims one
  * pending event exactly once; it does not publish a branch or alter text. */
 bool teapot_fault_next_pending(struct teapot_fault_event *);
-struct teapot_fault_low_policy teapot_fault_current_low_policy(void);
 
 /* Pure validation/lookup helpers are shared with startup and focused tests.
  * The caller supplies a readable table extent and its protected counter area.

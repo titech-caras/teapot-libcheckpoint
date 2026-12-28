@@ -1,4 +1,5 @@
-/* Experimental backend. No ELF-wide BTI note: normal pages alone are guarded. */
+/* Experimental backend. No ELF-wide BTI note: only the pages of the program and
+ * of its speculative copy are guarded. */
 #define _GNU_SOURCE
 #include "checkpoint.h"
 #include <errno.h>
@@ -220,9 +221,4 @@ void teapot_aarch64_bti_activate(void) {
     fprintf(stderr, "[teapot-bti] active: %zu validated markers in normal and copied text, "
             "%zu guarded bytes; range/return checks retained\n",
             markers, (size_t)(hi - lo));
-}
-
-LIBCHECKPOINT_PRESERVE_MOST void libcheckpoint_enable_aarch64_bti(int argc, char **argv) {
-    libcheckpoint_enable(argc, argv);
-    teapot_aarch64_bti_activate();
 }

@@ -82,7 +82,6 @@ void *old_rsp LIBCHECKPOINT_PROTECTED_SECTION;
 
 statistics_t simulation_statistics LIBCHECKPOINT_PROTECTED_SECTION;
 
-uint64_t last_rdtsc LIBCHECKPOINT_PROTECTED_SECTION = 0;
 uint64_t checkpoint_cnt LIBCHECKPOINT_PROTECTED_SECTION = 0;
 uint64_t instruction_cnt LIBCHECKPOINT_PROTECTED_SECTION = 0;
 uint64_t indirect_branch_flags_scratch LIBCHECKPOINT_PROTECTED_SECTION = 0;
@@ -95,7 +94,6 @@ LIBCHECKPOINT_ASSERT_PROTECTED(memory_history_top);
 LIBCHECKPOINT_ASSERT_PROTECTED(guard_list_top);
 LIBCHECKPOINT_ASSERT_PROTECTED(old_rsp);
 LIBCHECKPOINT_ASSERT_PROTECTED(simulation_statistics);
-LIBCHECKPOINT_ASSERT_PROTECTED(last_rdtsc);
 LIBCHECKPOINT_ASSERT_PROTECTED(checkpoint_cnt);
 LIBCHECKPOINT_ASSERT_PROTECTED(instruction_cnt);
 LIBCHECKPOINT_ASSERT_PROTECTED(indirect_branch_flags_scratch);
@@ -125,25 +123,6 @@ void __sanitizer_cov_trace_pc_guard(uint32_t *guard);
 extern uint32_t guard_start asm("__guard_start__teapot__");
 extern uint32_t guard_end asm("__guard_end__teapot__");
 #endif
-
-static uint64_t checkpoint_read_timer() {
-#if defined(__x86_64__)
-    uint32_t lo, hi;
-    asm volatile("rdtsc" : "=a"(lo), "=d"(hi));
-    return ((uint64_t)hi << 32) | lo;
-#elif defined(__aarch64__)
-    uint64_t value;
-    asm volatile("mrs %0, cntvct_el0" : "=r"(value));
-    return value;
-#elif defined(__riscv) && __riscv_xlen == 64
-    // The time CSR, like cntvct_el0: Linux 6.6 and later trap user reads of the cycle counter.
-    uint64_t value;
-    asm volatile("rdtime %0" : "=r"(value));
-    return value;
-#else
-#error "Unsupported libcheckpoint timer architecture"
-#endif
-}
 
 #if defined(__x86_64__)
 /*
@@ -441,7 +420,12 @@ static void check_runtime_contract_with_environment(char *const *environment) {
         if (record->anchor != runtime)
             reject_contract("a module record does not refer to this runtime",
                             (uint64_t)(uintptr_t)record->anchor, (uint64_t)(uintptr_t)runtime);
-        uint64_t missing = record->capabilities & ~runtime->capabilities; TEAPOT_NESTED_POLICY_CHECK(record, runtime);
+        uint64_t missing = record->capabilities & ~runtime->capabilities;
+#ifdef ENABLE_HASHED_NESTED
+        if (!(record->capabilities & LIBCHECKPOINT_CAPABILITY_HASHED_NESTED))
+            reject_contract("nested policy mismatch (hashed runtime)",
+                            record->capabilities, runtime->capabilities);
+#endif
         if (missing) {
             fputs("libcheckpoint: the program needs runtime capabilities this archive lacks:", stderr);
             for (size_t bit = 0; bit < sizeof(contract_capability_names) / sizeof(*contract_capability_names); bit++)
@@ -479,7 +463,7 @@ static void check_runtime_contract_with_environment(char *const *environment) {
     teapot_nested_density = first_density;
 #endif
     /* Only a successful complete contract walk can authorize table pointers. */
-    teapot_fault_registry_initialize_environment(__start_teapot_contract, __stop_teapot_contract,environment);
+    teapot_fault_registry_initialize_environment(__start_teapot_contract, __stop_teapot_contract, environment);
     if (!teapot_fc_registry_initialize(__start_teapot_contract, __stop_teapot_contract))
         reject_contract("malformed fault-continue table", 0, 0);
 }
@@ -515,21 +499,12 @@ static preinit_function_t const instrumentation_state_preinit =
     instrumentation_preinit;
 
 #ifdef TEAPOT_EXPERIMENTAL_AARCH64_BTI
-void libcheckpoint_prepare_aarch64_bti_components(void) {
-    extern void teapot_aarch64_bti_activate(void);
-    /* The final-link component adapter calls this from .preinit_array, before
-     * selected constructors. Do not enable checkpoints or taint argv here.
-     * Initialization is idempotent regardless of preinit object order. */
-    initialize_instrumentation_state_early();
-    setup_signal_handler();
-    teapot_aarch64_bti_activate();
-}
-
 void libcheckpoint_prepare_aarch64_bti_pac_components(void) {
     extern void teapot_aarch64_bti_activate(void);
     extern void teapot_aarch64_pac_activate(void);
-    /* Same early contract as the BTI component preinit, then PAC activation so
-     * no injected PACIA/AUTIA can execute before the host is validated. */
+    /* This runs from .preinit_array, before the constructors of selected
+     * libraries: no checkpoints and no labels for argv yet. PAC is active before
+     * an inserted PACIA/AUTIA can run. Calling it again does nothing. */
     initialize_instrumentation_state_early();
     setup_signal_handler();
     teapot_aarch64_bti_activate();
@@ -578,18 +553,6 @@ void print_statistics() {
     fprintf(stderr, "\tBug KASPER_CACHE_STORE: %" PRIu64 "\n", simulation_statistics.bug_type[GADGET_KASPER_CACHE_STORE]);
     fprintf(stderr, "\tBug GADGET_TARGET: %" PRIu64 "\n", simulation_statistics.bug_type[GADGET_TARGET]);
 
-#ifdef TIME
-
-    uint64_t total_time = simulation_statistics.rdtsc_runtime.normal_time +
-            simulation_statistics.rdtsc_runtime.spec_time +
-            simulation_statistics.rdtsc_runtime.ckpt_time +
-            simulation_statistics.rdtsc_runtime.rstr_time;
-    fprintf(stderr, "Time spent %%: Normal: %.2lf%% / Spec: %.2lf%% / Ckpt: %.2lf%% / Rstr: %.2lf%%\n",
-            simulation_statistics.rdtsc_runtime.normal_time * 100.0 / total_time,
-            simulation_statistics.rdtsc_runtime.spec_time * 100.0 / total_time,
-            simulation_statistics.rdtsc_runtime.ckpt_time * 100.0 / total_time,
-            simulation_statistics.rdtsc_runtime.rstr_time * 100.0 / total_time);
-#endif
 }
 
 static void libcheckpoint_prepare_runtime(int argc, char **argv) {
@@ -627,7 +590,10 @@ static void libcheckpoint_prepare_runtime(int argc, char **argv) {
 #endif
     setup_signal_handler();
     teapot_fc_register_counts();
-    libcheckpoint_runtime_initialized = true; TEAPOT_NESTED_SEED_INIT(argc, argv);
+    libcheckpoint_runtime_initialized = true;
+#ifdef ENABLE_HASHED_NESTED
+    teapot_nested_seed_init(argc, argv);
+#endif
 }
 
 LIBCHECKPOINT_PRESERVE_MOST void libcheckpoint_enable(int argc, char **argv) {
@@ -639,7 +605,6 @@ LIBCHECKPOINT_PRESERVE_MOST void libcheckpoint_enable(int argc, char **argv) {
     fprintf(stderr, "[teapot], "
         "Gadget Type, Gadget Address, Mem Access Address, "
         "Tag, Instruction Counter, Checkpoint Addresses\n");
-    last_rdtsc = checkpoint_read_timer();
     libcheckpoint_enabled = true;
     atexit((void (*)(void)) libcheckpoint_disable);
 }
@@ -651,29 +616,22 @@ LIBCHECKPOINT_PRESERVE_MOST void libcheckpoint_disable() {
     libcheckpoint_enabled = false;
 
 #ifdef VERBOSE
-    print_statistics(); TEAPOT_NESTED_PRINT_SEED();
+    print_statistics();
+#ifdef ENABLE_HASHED_NESTED
+    fprintf(stderr, "[teapot] Nested seed: %016" PRIx64 "\n[teapot] Nested density: %" PRIu64 "\n",
+            teapot_nested_seed_word, teapot_nested_density);
+#endif
 #endif
 }
 
 LIBCHECKPOINT_RESTORE_PATH __attribute__((noreturn)) void restore_checkpoint(int type) {
     assert(checkpoint_cnt > 0);
 
-#ifdef TIME
-    uint64_t rdtsc_time = checkpoint_read_timer();
-    simulation_statistics.rdtsc_runtime.spec_time += rdtsc_time - last_rdtsc;
-    last_rdtsc = rdtsc_time;
-#endif
-
     simulation_statistics.total_ckpt++;
     simulation_statistics.ckpt_depth[checkpoint_cnt - 1]++;
     simulation_statistics.rollback_reason[type]++;
 
     checkpoint_cnt--;
-
-#ifdef VERBOSE_DBGINFO
-    fprintf(stderr, "[teapot] Rollback: to 0x%" PRIx64 " at nested level %" PRIu64 "\n",
-            checkpoint_metadata[checkpoint_cnt].return_address, checkpoint_cnt);
-#endif
 
     restore_checkpoint_memlog();
     restore_checkpoint_after_memlog();

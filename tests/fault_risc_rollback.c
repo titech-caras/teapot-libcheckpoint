@@ -30,7 +30,6 @@ static const struct libcheckpoint_contract_record record={
     .anchor=LIBCHECKPOINT_CONTRACT_ANCHOR,.fault_sites=&__start_teapot_fault_sites};
 extern memory_history_t *memory_history_top;
 extern uintptr_t checkpoint_target_metadata[];
-extern uint64_t max_checkpoints;
 extern void poison_protected_zone(void);
 extern int checkpoint_rollback_probe(void *);
 extern void fault_risc_execute(const uint64_t *,uint64_t[14],uint64_t);
@@ -118,7 +117,7 @@ int main(int argc,char **argv) {
     enable_fixture_copy_bti();
 #endif
     for(unsigned iteration=0;iteration<4;iteration++) {
-        branch_site=(struct teapot_nested_site){0};max_checkpoints=MAX_CHECKPOINTS;step=0;instruction_cnt=17;
+        branch_site=(struct teapot_nested_site){0};step=0;instruction_cnt=17;
         for(unsigned i=0;i<DIFT_REG_TAGS_SIZE;i++) dift_reg_tags[i]=(dift_tag_t)(i+1);
         assert(checkpoint_cnt==0 && word==0x5555);
         assert(checkpoint_rollback_probe(stack_top)==1);

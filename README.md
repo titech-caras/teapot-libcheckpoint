@@ -56,6 +56,7 @@ The contract file tells Teapot how the archive was built: pass it with `--runtim
 | CMake option | Default | Purpose |
 |---|---|---|
 | `TEAPOT_DIFT_LAYOUT` | `x64-la48-asan-new`, `aarch64-vma42`, `riscv64-sv48` | where the labels are in the address space, see [Teapot's list](https://github.com/titech-caras/teapot/blob/multiarch/docs/architectures.md#address-layouts) |
+| `TEAPOT_VERBOSE` | `OFF` | prints at the end of the program how many wrong paths ran, why they ended and how many reports there were |
 | `TEAPOT_BUILD_NESTED_RUNTIME` | `OFF` | also builds `checkpoint_nested_hashed` |
 | `TEAPOT_BUILD_DIFT_ZLIB_WRAPPERS` | `OFF` | also builds `checkpoint_dift_zlib_wrappers`; needs zlib 1.2.6 or newer |
 | `TEAPOT_ENABLE_COVERAGE` | `OFF`; `ON` if the compiler is `hfuzz-clang` or `hfuzz-gcc` | wrong paths count as coverage for honggfuzz |
@@ -66,7 +67,7 @@ The contract file tells Teapot how the archive was built: pass it with `--runtim
 | `TEAPOT_ENABLE_DIFT_RUNTIME` | `ON` | `OFF` leaves out the memory for labels, for programs rewritten with `--disable-dift --disable-port-gadgets` |
 | `CHECKPOINT_ARCH` | from the compiler | `x86_64`, `aarch64` or `riscv64`, if it is not recognized |
 
-The build type is `Release` unless you set another. With `-DCMAKE_C_FLAGS=-DVERBOSE` the program prints at its end how many wrong paths ran, why they ended and how many reports there were.
+The build type is `Release` unless you set another.
 
 ## Link
 

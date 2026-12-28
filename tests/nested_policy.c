@@ -19,7 +19,6 @@
 #define DENSITY 0
 #endif
 
-extern uint64_t max_checkpoints;
 extern uintptr_t checkpoint_target_metadata[CHECKPOINT_TARGET_METADATA_SIZE / 8];
 extern memory_history_t *memory_history_top;
 extern uint32_t *guard_list_top;
@@ -65,8 +64,6 @@ static int decision(unsigned site, unsigned outcome, unsigned depth) {
         abort();
     }
     assert(checkpoint_cnt == depth + actual);
-    if (!depth && actual)
-        assert(max_checkpoints == 6);
     compare();
     assert(memory_history_top == memory_history);
     digest = (digest ^ (site * 32 + outcome * 16 + depth * 2 + actual)) * UINT64_C(0x100000001b3);

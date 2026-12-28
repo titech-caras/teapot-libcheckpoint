@@ -42,7 +42,7 @@ int main(void) {
     assert(page[0] == 0xa5);
     assert(munmap(page, size) == 0);
     #if defined(__aarch64__) && defined(TEAPOT_AARCH64_MTE_TAG_STORAGE) && DIFT_XOR_MASK == 0x400000000000ULL
-    /* Native libc heap observed on Orion when the loader runs the MTE binary.
+    /* Where libc's heap is when the loader runs an MTE binary.
      * Both this heap and the high mmap/stack window need disjoint DIFT pages.
      * No application dereference is needed to exercise its metadata mapping. */
     map_dift_pages();

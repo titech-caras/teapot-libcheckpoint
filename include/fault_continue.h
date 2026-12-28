@@ -41,7 +41,6 @@
 #define TEAPOT_FC_INDEX_UXTW 0x80 /* AArch64: the index is a zero-extended W register */
 #define TEAPOT_FC_DEST_NONE 0xff
 #define TEAPOT_FC_INDEX_NONE 0xff
-#define TEAPOT_FC_DEST_VECTOR 0x80
 
 /* gen.flags: action (bits 0-7), destination DIFT id (8-15), width (16-23),
  * source DIFT id (24-31, TEAPOT_FC_GEN_TAG only). */

@@ -6,11 +6,9 @@
  * simulation they roll back through the existing malformed-target path, at
  * depth zero the original application signal is forwarded unchanged.
  *
- * The build flag is shared with the BTI backend (TEAPOT_EXPERIMENTAL_AARCH64_BTI)
- * so a BTI-only runtime cannot satisfy a PAC rewrite: the rewriter's
- * initialization patch references libcheckpoint_enable_aarch64_bti_pac, which
- * only this object defines, and this object is pulled from the archive only
- * when that reference exists.
+ * BTI and PAC are one mode with one build option, TEAPOT_EXPERIMENTAL_AARCH64_BTI.
+ * The program's start calls libcheckpoint_enable_aarch64_bti_pac, which pulls
+ * this object from the archive.
  */
 #define _GNU_SOURCE
 #include "checkpoint.h"
@@ -120,10 +118,8 @@ static void fpac_probe_signal(int sig, siginfo_t *info, void *context) {
 /* Child body for the FEAT_FPAC probe: deliberately corrupt one PAC bit of a
  * signed value and authenticate it. FPAC traps; without FPAC the authentication
  * returns a poisoned pointer. Bit 54 is a PAC bit at every supported
- * virtual-address size (up to 52 bits). Bit 62 was used before, but where TBI
- * covers instruction addresses, as in QEMU user mode, it is a tag bit: flipping
- * it only changes the signed input, the 7-bit PAC still matched in about 1 of
- * 128 runs, and FPAC was reported absent. */
+ * virtual-address size (up to 52 bits). The upper byte is not: where TBI covers
+ * instruction addresses, as in QEMU user mode, it is a tag. */
 static int fpac_probe_child(void) {
     const uint64_t canary = UINT64_C(0x00007f123456789a);
     uint64_t signed_value = pacia_x0_sp(canary);

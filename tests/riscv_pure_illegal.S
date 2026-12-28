@@ -1,18 +1,10 @@
 /* Independent literal encodings: never derive a negative from the decoder.
- * .insn marks code (not $d data), even under the approved non-F/D ISA. */
+ * .insn marks code (not $d data), also for an ISA without F and D. */
 
     .text
     .option push
     .option norvc
     .option norelax
-#ifdef TEST_PURE_FCSR_ONLY
-    .globl teapot_pure_static_fcsr
-    .type teapot_pure_static_fcsr,@function
-teapot_pure_static_fcsr:
-    .insn 4, 0x00301073  /* csrrw zero,fcsr,zero: STATIC negative only */
-    ret
-    .size teapot_pure_static_fcsr, .-teapot_pure_static_fcsr
-#else
     .globl teapot_pure_illegal_reserved
     .type teapot_pure_illegal_reserved,@function
 teapot_pure_illegal_reserved:
@@ -37,6 +29,5 @@ teapot_pure_illegal_fmadd_d:
     .insn 4, 0x02000043  /* fmadd.d f0,f0,f0,f0 */
     ret
     .size teapot_pure_illegal_fmadd_d, .-teapot_pure_illegal_fmadd_d
-#endif
     .option pop
     .section .note.GNU-stack,"",@progbits

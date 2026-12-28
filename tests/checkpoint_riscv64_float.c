@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include "checkpoint.h"
 
-extern uint64_t max_checkpoints;
 extern memory_history_t *memory_history_top;
 extern uint32_t *guard_list_top;
 extern void checkpoint_float_probe(void);
@@ -16,7 +15,6 @@ uint64_t checkpoint_float_seen[4];
 /* Exit 3 when the rollback leaves the speculative FP state. */
 void check_riscv64_float(void) {
     checkpoint_cnt = 0;
-    max_checkpoints = MAX_CHECKPOINTS;
     memory_history_top = memory_history;
     guard_list_top = guard_list;
     checkpoint_float_probe();

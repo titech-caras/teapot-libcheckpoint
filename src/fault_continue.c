@@ -1,6 +1,5 @@
 /* Fault-continue: complete a faulting transient load with 0 and resume, or
- * drop a faulting transient store, as the comparison model's "mode 1" does.
- * Everything outside a table site keeps the existing rollback. */
+ * drop a faulting transient store. Everything outside a table site rolls back. */
 #define _GNU_SOURCE
 #include "fault_continue.h"
 
@@ -41,8 +40,8 @@ static size_t fc_module_count LIBCHECKPOINT_PROTECTED_SECTION;
 static size_t fc_site_total LIBCHECKPOINT_PROTECTED_SECTION;
 /* A dropped store's DIFT replay still writes the store's label through the
  * store's captured address.  Pointing that capture at this dummy (XOR-ed, so
- * that its shadow is the dummy) drops the label with the value, as the card
- * does.  The replay logs and the rollback restores its write as usual. */
+ * that its shadow is the dummy) drops the label with the value.
+ * The replay logs and the rollback restores its write as usual. */
 static uint8_t fc_dummy_shadow[128] LIBCHECKPOINT_PROTECTED_SECTION_ALIGNED(128);
 LIBCHECKPOINT_ASSERT_PROTECTED(fc_dummy_shadow);
 /* A continued load's replay reads its memory label through the load's
@@ -345,8 +344,8 @@ static bool fc_undo_label_entry(const memory_history_t *entry, uintptr_t shadow,
  * happens, so nothing is to be restored for them.  A store that ends its
  * block has its DIFT replay flushed before it (the replay's block contract),
  * so its label is already written and logged among them: that write is
- * undone too, as a dropped store writes no label (11-30 decision C; a later
- * replay is redirected through the site's slot instead). */
+ * undone too, as a dropped store writes no label (a later replay is
+ * redirected through the site's slot instead). */
 static void fc_pop_memlog(uintptr_t address, unsigned size) {
     const uintptr_t shadow = address ^ (uintptr_t)DIFT_XOR_MASK;
     while (memory_history_top != NULL && memory_history_top > memory_history) {

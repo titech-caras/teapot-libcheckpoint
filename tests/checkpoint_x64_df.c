@@ -5,7 +5,6 @@
 #include "checkpoint.h"
 #include "nested_policy.h"
 
-extern uint64_t max_checkpoints;
 extern uintptr_t checkpoint_target_metadata[];
 extern memory_history_t *memory_history_top;
 extern uint32_t *guard_list_top;
@@ -43,7 +42,6 @@ void check_x64_df(void) {
         for (unsigned depth = 0; depth < MAX_CHECKPOINTS; ++depth) {
             for (unsigned i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
                 checkpoint_cnt = skip == 2 ? MAX_CHECKPOINTS : depth;
-                max_checkpoints = MAX_CHECKPOINTS;
                 libcheckpoint_enabled = skip != 1;
                 checkpoint_target_metadata[CHECKPOINT_TARGET_BRANCH_COUNTER_ADDR / 8] =
                     (uintptr_t)&df_branch_site;

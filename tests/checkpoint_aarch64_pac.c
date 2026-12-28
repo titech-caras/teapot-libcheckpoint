@@ -28,7 +28,6 @@ extern int checkpoint_pac_probe(void *stack_top, void *target);
 extern void teapot_pac_bad_auth(void);
 extern memory_history_t *memory_history_top;
 extern uint32_t *guard_list_top;
-extern uint64_t max_checkpoints;
 extern uint64_t teapot_pac_rollbacks;
 extern void teapot_aarch64_pac_activate(void);
 extern uint64_t teapot_aarch64_pac_fpac(void);
@@ -98,7 +97,6 @@ int check_aarch64_pac(void *stack_top) {
     uint32_t *saved_guards = guard_list_top;
     uint64_t saved_reason = simulation_statistics.rollback_reason[ROLLBACK_MALFORMED_INDIRECT_BR];
     uint64_t saved_rollbacks = teapot_pac_rollbacks;
-    max_checkpoints = MAX_CHECKPOINTS;
     assert(checkpoint_pac_probe(stack_top, teapot_pac_bad_auth) == 42);
     assert(checkpoint_cnt == 0 && instruction_cnt == 17);
     assert(test_memory == UINT64_C(0x123456789abcdef));

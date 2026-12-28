@@ -1,9 +1,5 @@
 /* Only x0, x1, x16, x17 and x19: all saved by the existing bootstrap.
  * Density j (teapot_nested_density): see nested_x64.inc. */
-	LOAD_ADDR x16, checkpoint_cnt
-	ldr x0, [x16]
-	cmp x0, #MAX_CHECKPOINTS
-	b.ge .Lskip_checkpoint
 	LOAD_ADDR x16, checkpoint_target_metadata
 	ldr x17, [x16, #CHECKPOINT_TARGET_BRANCH_COUNTER_ADDR]
 	ldrb w1, [x16, #CHECKPOINT_TARGET_OUTCOME]

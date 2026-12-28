@@ -1,4 +1,4 @@
-/* ASan's preinit calls these executable definitions, like SPEC CPython. */
+/* ASan's preinit calls these functions, because the program exports them. */
 #include <pthread.h>
 #include <stdint.h>
 #include <unistd.h>
