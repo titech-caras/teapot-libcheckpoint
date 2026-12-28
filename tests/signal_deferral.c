@@ -26,6 +26,9 @@ static uint32_t branch_count;
 static int mode;
 static void *handler_checkpoint_stack;
 int test_signal_at_entry, test_signal_at_restore, test_signal_pid;
+#ifdef COVERAGE
+uint32_t __guard_start__teapot__[1], __guard_end__teapot__[1];
+#endif
 #ifndef DISABLE_DIFT_RUNTIME
 static unsigned char tagged_memory;
 static void set_register_shadow(unsigned tags, unsigned queued, unsigned pending) {

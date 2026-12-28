@@ -237,12 +237,22 @@ void map_dift_pages() {
     __atomic_store_n(&teapot_shadow_mapping_ready, TEAPOT_SHADOW_MAPPING_ENFORCEMENT, __ATOMIC_RELEASE);
 }
 
+/* A runtime without memory for labels still gets calls: the wrappers of mmap
+ * and of glibc's checked functions do not depend on how the program was
+ * rewritten. */
+#ifdef DISABLE_DIFT_RUNTIME
+#define HAVE_LABEL_MEMORY 0
+#else
+#define HAVE_LABEL_MEMORY 1
+#endif
+
 // Clearing at least this much drops the whole shadow pages instead of writing
 // them, as DFSan does for large allocations: an untouched page then costs no
 // time and no memory, and reads back as zero.
 #define DIFT_CLEAR_BY_RELEASE_SIZE (64 * 1024)
 
 __attribute__((noinline)) void dift_set_mem_tags(void *addr, dift_tag_t tag, size_t len) {
+    if (!HAVE_LABEL_MEMORY) return;
     volatile dift_tag_t *tags = DIFT_MEM_ADDR(addr);
     if (tag == 0 && len >= DIFT_CLEAR_BY_RELEASE_SIZE) {
         uintptr_t start = (uintptr_t)tags, end = start + len;
@@ -259,6 +269,7 @@ __attribute__((noinline)) void dift_set_mem_tags(void *addr, dift_tag_t tag, siz
 }
 
 __attribute__((noinline)) void dift_copy_mem_tags(void *dest, const void *src, size_t len) {
+    if (!HAVE_LABEL_MEMORY) return;
     volatile dift_tag_t *dest_tags = DIFT_MEM_ADDR(dest);
     volatile dift_tag_t *src_tags = DIFT_MEM_ADDR(src);
     for (size_t i = 0; i < len; i++) {
@@ -267,6 +278,7 @@ __attribute__((noinline)) void dift_copy_mem_tags(void *dest, const void *src, s
 }
 
 __attribute__((noinline)) void dift_move_mem_tags(void *dest, const void *src, size_t len) {
+    if (!HAVE_LABEL_MEMORY) return;
     volatile dift_tag_t *dest_tags = DIFT_MEM_ADDR(dest);
     volatile dift_tag_t *src_tags = DIFT_MEM_ADDR(src);
     if (dest_tags < src_tags) {

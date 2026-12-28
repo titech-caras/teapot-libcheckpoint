@@ -43,6 +43,9 @@ if(BUILD_TESTING)
         tests/signal_deferral.c tests/signal_deferral_boundaries.S tests/signal_resume_registers.S tests/checkpoint_entry.S tests/contract_module_record.c
         ${CHECKPOINT_RUNTIME_SOURCES})
     teapot_configure_checkpoint_target(checkpoint_signal_deferral_test)
+    if(TEAPOT_ENABLE_COVERAGE)
+        target_sources(checkpoint_signal_deferral_test PRIVATE tests/coverage_provider.c)
+    endif()
     target_compile_definitions(checkpoint_signal_deferral_test PRIVATE TEST_SIGNAL_BUSY_CHECK)
     target_compile_options(checkpoint_signal_deferral_test PRIVATE -fno-pie)
     target_link_options(checkpoint_signal_deferral_test PRIVATE -no-pie)
@@ -73,7 +76,8 @@ if(BUILD_TESTING)
             set_tests_properties(checkpoint_signal_deferral_${check} PROPERTIES TIMEOUT 10)
         endforeach()
     endif()
-    add_executable(checkpoint_signal_installers_test tests/signal_installers.c tests/signal_runtime_stubs.c)
+    add_executable(checkpoint_signal_installers_test tests/signal_installers.c tests/signal_runtime_stubs.c
+        src/fault_sites.c src/fault_x64.c)
     teapot_configure_checkpoint_target(checkpoint_signal_installers_test)
     target_compile_options(checkpoint_signal_installers_test PRIVATE -Wno-deprecated-declarations)
     add_test(NAME checkpoint_signal_installers COMMAND checkpoint_signal_installers_test)
@@ -197,7 +201,7 @@ if(BUILD_TESTING)
                 continue()
             endif()
             set(runtime OFF)
-            if(archive MATCHES "^checkpoint(_nested(_hashed)?)?$")
+            if(archive MATCHES "^checkpoint(_nested_hashed)?$")
                 set(runtime ON)
             endif()
             add_test(NAME ${archive}_protected_globals
@@ -257,7 +261,7 @@ if(BUILD_TESTING)
     endif()
     teapot_add_contract_test(fault_unrequired_table "table/capability disagreement"
         DEFINITIONS TEST_CONTRACT_FAULT_TABLE SOURCES tests/fault_sites.S)
-    teapot_add_contract_test(hashed_on_default "capabilities this archive lacks"
+    teapot_add_contract_test(hashed_on_default "capabilities this archive lacks.*checkpoint_nested_hashed"
         DEFINITIONS TEST_CONTRACT_REQUIRED=LIBCHECKPOINT_CAPABILITY_HASHED_NESTED)
     teapot_add_contract_test(default_on_hashed "nested policy mismatch"
         DEFINITIONS ENABLE_NESTED_SPECULATION ENABLE_HASHED_NESTED
@@ -343,6 +347,11 @@ if(BUILD_TESTING)
     target_include_directories(checkpoint_dift_clear_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include" include)
     target_compile_definitions(checkpoint_dift_clear_test PRIVATE DIFT_XOR_MASK=0x70000000ULL)
     add_test(NAME checkpoint_dift_clear COMMAND checkpoint_dift_clear_test)
+
+    add_executable(checkpoint_no_label_memory_test tests/no_label_memory.c src/dift_support.c src/shadow_mapping.c)
+    target_include_directories(checkpoint_no_label_memory_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include" include)
+    target_compile_definitions(checkpoint_no_label_memory_test PRIVATE DIFT_XOR_MASK=0x70000000ULL DISABLE_DIFT_RUNTIME)
+    add_test(NAME checkpoint_no_label_memory COMMAND checkpoint_no_label_memory_test)
 
     add_executable(checkpoint_dift_mapping_test tests/dift_mapping.c src/shadow_mapping.c)
     teapot_configure_checkpoint_target(checkpoint_dift_mapping_test)

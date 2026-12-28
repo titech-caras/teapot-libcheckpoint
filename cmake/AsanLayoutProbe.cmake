@@ -19,8 +19,11 @@ function(teapot_check_asan_layout)
     # is intentionally uninstrumented, just like libcheckpoint itself.
     unset(TEAPOT_TEST_ASAN_LAYOUT_COMPATIBLE CACHE)
     check_c_source_runs("
+        #define _GNU_SOURCE
+        #define _LARGEFILE64_SOURCE
         #include <sys/resource.h>
         #include \"${CMAKE_CURRENT_SOURCE_DIR}/src/dift_support.c\"
+        #include \"${CMAKE_CURRENT_SOURCE_DIR}/src/shadow_mapping.c\"
         int main(void) {
             struct rlimit no_core = {0, 0};
             setrlimit(RLIMIT_CORE, &no_core);

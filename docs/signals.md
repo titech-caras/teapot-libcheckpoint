@@ -21,5 +21,6 @@ All handlers run on a stack of the runtime. It has room for the kernel's frame a
 
 - If the program ignores one of the runtime's own signals and somebody sends it, system calls that the kernel never restarts, such as `poll` and `nanosleep`, return early.
 - If the program ignores one of these signals and then replaces itself with `exec`, the new program starts with `SIG_DFL` instead of `SIG_IGN`.
+- The program must not block one of these signals (`sigprocmask`, or the `sa_mask` of a handler). If one is blocked while a wrong path faults, the kernel ends the program.
 - `sigaction` calls inside the C library, ASan or a library that is not rewritten do not pass through the runtime and can replace its handler.
 - A handler that needs more than 64 KiB of stack is not supported, and neither is `siginterrupt`.

@@ -479,7 +479,7 @@ static void check_runtime_contract_with_environment(char *const *environment) {
                     fprintf(stderr, " %s", contract_capability_names[bit]);
             if (missing & ~(uint64_t)LIBCHECKPOINT_CAPABILITIES_KNOWN)
                 fprintf(stderr, " unknown 0x%" PRIx64, missing & ~(uint64_t)LIBCHECKPOINT_CAPABILITIES_KNOWN);
-            fputs(".\nLink the archive built with them (for nested speculation, checkpoint_nested).\n", stderr);
+            fputs(".\nLink the archive built with them (for nested speculation, checkpoint_nested_hashed).\n", stderr);
             abort();
         }
         uint64_t density = 0;
