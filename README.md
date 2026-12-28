@@ -64,7 +64,7 @@ The contract file tells Teapot how the archive was built: pass it with `--runtim
 | `TEAPOT_RISCV_PROFILE` | `default` | `lp64-pure`: a RISC-V runtime that uses and saves no floating-point registers, see [docs/riscv-lp64-pure.md](docs/riscv-lp64-pure.md) |
 | `TEAPOT_ENABLE_FAULT_TRAINING`, `TEAPOT_ENABLE_FAULT_PUBLISHING` | `OFF` | both `ON` for `teapot --adaptive-fault-precheck`, see [docs/fault-adaptation.md](docs/fault-adaptation.md) |
 | `TEAPOT_EXPERIMENTAL_AARCH64_BTI` | `OFF` | for `teapot --target-identification=aarch64-bti-pac`; experimental |
-| `TEAPOT_ENABLE_DIFT_RUNTIME` | `ON` | `OFF` leaves out the memory for labels, for programs rewritten with `--disable-dift --disable-port-gadgets` |
+| `TEAPOT_ENABLE_DIFT_RUNTIME` | `ON` | `OFF` leaves out the memory for labels, for programs rewritten with `--disable dift,port-gadgets` |
 | `CHECKPOINT_ARCH` | from the compiler | `x86_64`, `aarch64` or `riscv64`, if it is not recognized |
 
 The build type is `Release` unless you set another.

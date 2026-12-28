@@ -18,7 +18,7 @@ For changes to this library: ASan checks the arguments of functions such as `mem
 
 ## Marks in memory tags (MTE)
 
-With `TEAPOT_AARCH64_TAG_STORAGE=mte` and `teapot --aarch64-tag-storage=mte`, the marks are in the CPU's allocation tags, 4 bits for 16 bytes. An access is good if the tag in the pointer equals the tag of the memory. Teapot's code loads the tag and compares it; the runtime switches tagged addresses on and tag faults off. ASan is not needed.
+With `TEAPOT_AARCH64_TAG_STORAGE=mte`, the marks are in the CPU's allocation tags, 4 bits for 16 bytes. An access is good if the tag in the pointer equals the tag of the memory. Teapot's code loads the tag and compares it; the runtime switches tagged addresses on and tag faults off. ASan is not needed.
 
 At the start, the runtime allows tags (`PROT_MTE`) for the writable memory of the process that does not come from a file: heap, stack, anonymous mappings. It does not change existing tags. Global variables from the program file and the runtime's own data keep tag 0, as do pointers that do not come from `malloc`. So, unlike with ASan, a wrong path that reaches the runtime's data through such a pointer is not noticed. `malloc` sets tags if the C library supports it: `GLIBC_TUNABLES=glibc.mem.tagging=1`.
 
