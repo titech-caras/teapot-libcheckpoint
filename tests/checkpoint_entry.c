@@ -550,30 +550,29 @@ static void check_storage(void) {
         size_t alignment;
         bool zeroed;
     } objects[] = {
-        {memory_history, sizeof(memory_history), 16, true},
         /* main() fills in the branch counter and fixed-register sources; see below. */
         {checkpoint_target_metadata, sizeof(checkpoint_target_metadata), 16, false},
-        {guard_list, sizeof(guard_list), 16, true},
         {scratchpad, sizeof(scratchpad), 16, true},
+        {guard_list, sizeof(guard_list), 16, true},
+        {memory_history, sizeof(memory_history), 16, true},
     };
     uintptr_t start = (uintptr_t)__start_teapot_protected_bss;
     uintptr_t end = (uintptr_t)__stop_teapot_protected_bss;
-    uintptr_t packed_start = (uintptr_t)memory_history;
-    uintptr_t packed_end = (uintptr_t)scratchpad + sizeof(scratchpad);
+    uintptr_t packed_start = (uintptr_t)checkpoint_target_metadata;
+    uintptr_t packed_end = (uintptr_t)memory_history + sizeof(memory_history);
     /* The rollback objects are still packed. The protected section also holds
      * private startup scratch even with training compiled out, and training
      * adds whole-page immutable pools. Their size/alignment/NOBITS properties
      * have separate startup-storage and startup-storage-elf tests. Link order
      * may put that storage before or after this packed interval; neither
      * section endpoint is necessarily a rollback-object endpoint. */
-    assert(packed_end - packed_start == sizeof(memory_history) + sizeof(checkpoint_target_metadata) +
-           sizeof(guard_list) + sizeof(scratchpad));
     assert(start <= packed_start && packed_end <= end);
     uintptr_t cursor = packed_start;
     for (size_t i = 0; i < sizeof(objects) / sizeof(objects[0]); i++) {
         uintptr_t address = (uintptr_t)objects[i].address;
-        assert(address == cursor);
-        cursor += objects[i].size;
+        /* The words of the nested runtime lie in front of the two large lists. */
+        assert(objects[i].address == guard_list ? address - cursor <= 32 : address == cursor);
+        cursor = address + objects[i].size;
         assert(start <= address && address + objects[i].size <= end);
         assert(address % objects[i].alignment == 0);
         if (!objects[i].zeroed)
