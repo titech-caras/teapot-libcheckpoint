@@ -7,7 +7,8 @@ Normally, a fault on a wrong path costs a signal and ends the path. There are tw
 This is what Teapot does, unless it is called with `--no-fault-continue` or `--adaptive-fault-precheck`. It writes a table of the loads and stores on wrong paths into the program. When one of them faults, the runtime looks it up and lets the path go on:
 
 - A load gives 0. The label of the result comes from the address, as for a load that works, without a label from memory.
-- A store is dropped, with its entry in the memory log and its label.
+- On x86-64, an instruction that calculates with the memory operand, sets the flags or loads only a part of a vector register (`cmp $5, (%rax)`, `add (%rax), %rdx`, `movhps (%rax), %xmm0`) is completed as if memory held 0, with its result and flags. The CPU does this itself: at the first fault of the instruction, the runtime makes a copy of it that reads 64 bytes of zeros and jumps back behind the original. This needs executable memory; where the system refuses it, the program stops at the start with a message. A division by this 0 ends the path, and so do the few forms that cannot be copied: a gather, and a bit test with its bit number in a register.
+- A store is dropped, with its entry in the memory log and its label. An x86-64 instruction that reads, calculates and writes (`decl (%rax)`) still sets the flags, as if memory had held 0.
 - An address register that the instruction changes gets its new value.
 - An instruction that Teapot itself inserted before the access is completed alone, in the same way.
 
@@ -16,10 +17,10 @@ This holds for unmapped and protected addresses, for bus errors, for addresses t
 `TEAPOT_FC_COUNTS=1` prints one line at the end of the program:
 
 ```text
-[teapot], FC_COUNTS modules=1 sites=4 loads=40 stores=0 sigsegv=0 gens=0
+[teapot], FC_COUNTS modules=1 sites=4 loads=40 stores=0 sigsegv=0 gens=0 uncopied=0
 ```
 
-`sites` are the entries of the table; `loads`, `stores` and `gens` (inserted instructions) count the faults that were passed over, `sigsegv` the paths that ended through a fault all the same. `include/fault_continue.h` describes the table.
+`sites` are the entries of the table; `loads`, `stores` and `gens` (inserted instructions) count the faults that were passed over, `sigsegv` the paths that ended through a fault all the same, `uncopied` those of them at an instruction that cannot be copied. `include/fault_continue.h` describes the table.
 
 ## Checks in front of accesses that often fault
 

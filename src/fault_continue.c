@@ -1,5 +1,6 @@
-/* Fault-continue: complete a faulting transient load with 0 and resume, or
- * drop a faulting transient store. Everything outside a table site rolls back. */
+/* Fault-continue: complete a faulting transient load as if memory held 0 and
+ * resume, or drop a faulting transient store. Everything outside a table site
+ * rolls back. */
 #define _GNU_SOURCE
 #include "fault_continue.h"
 
@@ -17,6 +18,9 @@ extern memory_history_t *memory_history_top;
 
 #if defined(__aarch64__)
 #include <asm/sigcontext.h>
+#elif defined(__x86_64__)
+#include <string.h>
+#include <sys/mman.h>
 #endif
 
 #ifndef LIBCHECKPOINT_PROTECTED_SECTION
@@ -33,6 +37,10 @@ struct fc_module {
     const struct teapot_fc_table *table;
     uintptr_t base;
     uint32_t flags;
+#if defined(__x86_64__)
+    struct fc_operands *operands; /* The copies' memory operands. */
+    struct fc_copy *copies;       /* One for each site; made when the site first faults. */
+#endif
 };
 
 static struct fc_module fc_modules[FC_MODULE_LIMIT] LIBCHECKPOINT_PROTECTED_SECTION;
@@ -58,12 +66,14 @@ static void fc_redirect_slot(const struct teapot_fc_site *site, const void *dumm
 uint64_t teapot_fc_continued_loads LIBCHECKPOINT_PROTECTED_SECTION;
 uint64_t teapot_fc_continued_stores LIBCHECKPOINT_PROTECTED_SECTION;
 static uint64_t fc_continued_gens LIBCHECKPOINT_PROTECTED_SECTION;
+static uint64_t fc_uncopied LIBCHECKPOINT_PROTECTED_SECTION; /* x64: paths ended at a site without its copy. */
 LIBCHECKPOINT_ASSERT_PROTECTED(fc_modules);
 LIBCHECKPOINT_ASSERT_PROTECTED(fc_module_count);
 LIBCHECKPOINT_ASSERT_PROTECTED(fc_site_total);
 LIBCHECKPOINT_ASSERT_PROTECTED(teapot_fc_continued_loads);
 LIBCHECKPOINT_ASSERT_PROTECTED(teapot_fc_continued_stores);
 LIBCHECKPOINT_ASSERT_PROTECTED(fc_continued_gens);
+LIBCHECKPOINT_ASSERT_PROTECTED(fc_uncopied);
 
 #if defined(__x86_64__)
 static const int fc_gregs[16] = {
@@ -113,6 +123,147 @@ static bool fc_table_valid(const struct teapot_fc_table *table) {
     return true;
 }
 
+#if defined(__x86_64__)
+/* An x64 instruction may calculate with its memory operand, set the flags or
+ * load only a part of a vector register.  Such a load, and every
+ * read-modify-write, is executed by the CPU itself after a fault: as a copy
+ * whose operand is 64 bytes of zeros.  Result and flags are then those of the
+ * instruction with memory that holds 0. */
+struct fc_operands {
+    uint8_t zeros[64];   /* Loads read these; nothing writes them. */
+    uint8_t scratch[64]; /* Read-modify-writes; zeroed before each use. */
+};
+enum fc_form { FC_UNKNOWN, FC_PLAIN, FC_COPIED, FC_REFUSED };
+#define FC_COPY_LENGTH 14
+struct fc_copy {
+    uint8_t code[FC_COPY_LENGTH + 14]; /* The instruction, then jmp *0(%rip) and its target. */
+    uint32_t form;                     /* enum fc_form */
+};
+_Static_assert(sizeof(struct fc_copy) == 32, "fault-continue copy");
+
+/* Loads whose whole effect is their record's destination: mov, movzx, movsx,
+ * movsxd and cmovcc into a general register. */
+static bool fc_plain_load(unsigned map, uint8_t opcode) {
+    if (map == 0)
+        return opcode == 0x8a || opcode == 0x8b || opcode == 0x63;
+    return map == 1 && ((opcode & 0xf6) == 0xb6 || (opcode & 0xf0) == 0x40);
+}
+
+/* Whether the one-byte opcode is followed by a ModRM byte. */
+static bool fc_has_modrm(uint8_t opcode) {
+    return opcode < 0x40 ? (opcode & 7) < 4 :
+        opcode == 0x63 || opcode == 0x69 || opcode == 0x6b || (opcode & 0xf0) == 0x80 ||
+        (opcode & 0xfe) == 0xc0 || (opcode & 0xfe) == 0xc6 || (opcode & 0xfc) == 0xd0 ||
+        (opcode & 0xf8) == 0xd8 || (opcode & 0xf6) == 0xf6;
+}
+
+/* Copy the instruction with `operand` as its RIP-relative memory operand and a
+ * jump behind the original.  Refused: no ModRM operand, a gather, or a bit
+ * string (the register of `bt %rax, (%rdi)` moves the address). */
+static enum fc_form fc_make_copy(uint8_t *out, const uint8_t *in, size_t length, const void *operand) {
+    const uint8_t *const limit = out + FC_COPY_LENGTH;
+    const uint8_t *const end = in + length;
+    unsigned map = 0;
+    bool vex = false;
+    if (length == 0 || length > 15)
+        return FC_REFUSED;
+    /* Prefixes; the segment and address-size ones belong to the replaced operand. */
+    for (; in < end; in++) {
+        if (*in == 0x66 || *in == 0xf0 || *in == 0xf2 || *in == 0xf3)
+            *out++ = *in;
+        else if ((*in & 0xe7) != 0x26 && *in != 0x64 && *in != 0x65 && *in != 0x67)
+            break;
+    }
+    /* From here on at most 4 + 1 + 1 + 4 bytes before the immediate. */
+    if (end - in < 2 || limit - out < 10)
+        return FC_REFUSED;
+    if ((*in & 0xf0) == 0x40)
+        *out++ = *in++;
+    size_t head = 0;
+    if (*in == 0xc5 || *in == 0xc4 || *in == 0x62) {
+        vex = true;
+        map = *in == 0xc5 ? 1 : in[1] & (*in == 0xc4 ? 31 : 7);
+        head = *in == 0xc5 ? 2 : *in == 0xc4 ? 3 : 4;
+    } else if (*in == 0x0f) {
+        map = in[1] == 0x38 ? 2 : in[1] == 0x3a ? 3 : 1;
+        head = map == 1 ? 1 : 2;
+    }
+    if ((size_t)(end - in) < head + 2)
+        return FC_REFUSED;
+    memcpy(out, in, head + 1);
+    out += head;
+    in += head;
+    const uint8_t opcode = *in++, modrm = *in++;
+    out++;
+    if (!vex && fc_plain_load(map, opcode))
+        return FC_PLAIN;
+    if (modrm >> 6 == 3 || (map == 0 && !fc_has_modrm(opcode)) ||
+        (!vex && map == 1 && (opcode & 0xe7) == 0xa3) || (vex && map == 2 && (opcode & 0xfc) == 0x90))
+        return FC_REFUSED;
+    unsigned displacement = modrm >> 6 == 1 ? 1 : modrm >> 6 == 2 ? 4 : 0;
+    uint8_t base = modrm & 7;
+    if (base == 4) {
+        if (in == end)
+            return FC_REFUSED;
+        base = *in++ & 7;
+    }
+    if (modrm >> 6 == 0 && base == 5)
+        displacement = 4;
+    if (end - in < (ptrdiff_t)displacement)
+        return FC_REFUSED;
+    in += displacement;
+    const size_t immediate = (size_t)(end - in);
+    if (limit - out < (ptrdiff_t)(5 + immediate))
+        return FC_REFUSED;
+    *out++ = (modrm & 0x38) | 5;
+    const int32_t distance = (int32_t)((uintptr_t)operand - (uintptr_t)(out + 4 + immediate));
+    memcpy(out, &distance, 4);
+    memcpy(out + 4, in, immediate);
+    out += 4 + immediate;
+    static const uint8_t jump[6] = { 0xff, 0x25, 0, 0, 0, 0 };
+    memcpy(out, jump, sizeof(jump));
+    const uint64_t after = (uintptr_t)end;
+    memcpy(out + sizeof(jump), &after, sizeof(after));
+    return FC_COPIED;
+}
+
+/* Reserve a page of operands and the room for the copies.  Its pages take
+ * memory only where a copy is made.  The room is executable from the start, so
+ * a system that does not allow this stops the program here. */
+static void fc_reserve_copies(struct fc_module *mod) {
+    const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    const size_t room = (mod->table->site_count * sizeof(struct fc_copy) + page - 1) / page * page;
+    if (room == 0)
+        return;
+    uint8_t *memory = mmap(NULL, page + room, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (memory == MAP_FAILED || mprotect(memory + page, room, PROT_READ | PROT_EXEC) != 0) {
+        static const char message[] = "libcheckpoint: fault-continue needs executable memory, which this system refuses\n";
+        (void)!write(STDERR_FILENO, message, sizeof(message) - 1);
+        abort();
+    }
+    mod->operands = (void *)memory;
+    mod->copies = (void *)(memory + page);
+}
+
+/* The site's copy, made now if this is its first fault: its page is writable
+ * for that moment, and not executable.  A form that cannot be copied is refused. */
+static const struct fc_copy *fc_site_copy(const struct fc_module *mod, const struct teapot_fc_site *site) {
+    struct fc_copy *copy = &mod->copies[site - mod->table->sites];
+    if (copy->form != FC_UNKNOWN)
+        return copy;
+    const size_t page_size = (size_t)sysconf(_SC_PAGESIZE);
+    void *page = (void *)((uintptr_t)copy & ~(uintptr_t)(page_size - 1));
+    const size_t offset = (size_t)((const char *)site - (const char *)mod->base);
+    const uintptr_t access = fc_at(mod->base, offset), after = fc_at(mod->base, offset + 4);
+    if (mprotect(page, page_size, PROT_READ | PROT_WRITE) != 0)
+        return NULL;
+    copy->form = site->size > sizeof(mod->operands->zeros) ? FC_REFUSED :
+        fc_make_copy(copy->code, (const uint8_t *)access, after - access,
+                     site->kind == TEAPOT_FC_KIND_RMW ? mod->operands->scratch : mod->operands->zeros);
+    return mprotect(page, page_size, PROT_READ | PROT_EXEC) == 0 ? copy : NULL;
+}
+#endif
+
 bool teapot_fc_registry_initialize(const void *records_begin, const void *records_end) {
     if (fc_module_count)
         return true;
@@ -135,6 +286,9 @@ bool teapot_fc_registry_initialize(const void *records_begin, const void *record
             fc_modules[fc_module_count].table = table;
             fc_modules[fc_module_count].base = (uintptr_t)table;
             fc_modules[fc_module_count].flags = table->flags;
+#if defined(__x86_64__)
+            fc_reserve_copies(&fc_modules[fc_module_count]);
+#endif
             fc_site_total += table->site_count;
             fc_module_count++;
             p += sizeof(*fc);
@@ -226,14 +380,7 @@ static void fc_zero_destination(ucontext_t *uc, const struct teapot_fc_site *sit
     if (dest == TEAPOT_FC_DEST_NONE)
         return;
     if (vector) {
-#if defined(__x86_64__)
-        if (uc->uc_mcontext.fpregs != NULL) {
-            const unsigned number = dest & 31;
-            if (number < 16)
-                for (unsigned word = 0; word < 4; word++)
-                    uc->uc_mcontext.fpregs->_xmm[number].element[word] = 0;
-        }
-#elif defined(__aarch64__)
+#if defined(__aarch64__)
         const unsigned size = site->extra ? 1u << (site->extra >> 4 & 7) : 16;
         for (unsigned more = 0; more <= site->part; more++) {
             uintptr_t *reg = fc_fpsimd_register(uc, dest + more);
@@ -374,10 +521,26 @@ static uintptr_t fc_effective_address(const struct teapot_fc_site *site, ucontex
     return address;
 }
 
-static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *site,
+static bool fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *site,
                           ucontext_t *uc, uintptr_t *pc) {
     const size_t offset = (size_t)((const char *)site - (const char *)mod->base);
-    const uintptr_t after = fc_at(mod->base, offset + 4);
+    uintptr_t after = fc_at(mod->base, offset + 4);
+    bool copied = false;
+#if defined(__x86_64__)
+    if (site->kind != TEAPOT_FC_KIND_STORE) {
+        const struct fc_copy *copy = fc_site_copy(mod, site);
+        if (copy == NULL || copy->form == FC_REFUSED) {
+            fc_uncopied++;
+            return false;
+        }
+        if (copy->form == FC_COPIED) {
+            copied = true;
+            after = (uintptr_t)copy->code;
+            if (site->kind == TEAPOT_FC_KIND_RMW)
+                memset(mod->operands->scratch, 0, sizeof(mod->operands->scratch));
+        }
+    }
+#endif
 
     if (site->kind == TEAPOT_FC_KIND_STORE || site->kind == TEAPOT_FC_KIND_RMW) {
         teapot_fc_continued_stores++;
@@ -385,7 +548,7 @@ static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *si
         fc_redirect_slot(site, fc_dummy_shadow);
         fc_write_back(uc, site);
         *pc = after;
-        return;
+        return true;
     }
     teapot_fc_continued_loads++;
     fc_redirect_slot(site, fc_zero_shadow);
@@ -396,7 +559,7 @@ static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *si
         if (reg != NULL && site->size == 4)
             *reg = (uint32_t)*reg;
         *pc = after;
-        return;
+        return true;
     }
 #endif
 
@@ -414,8 +577,10 @@ static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *si
     }
     label |= extra;
 
-    fc_zero_destination(uc, site, site->dest0, site->flags & TEAPOT_FC_DEST0_VECTOR);
-    fc_zero_destination(uc, site, site->dest1, site->flags & TEAPOT_FC_DEST1_VECTOR);
+    if (!copied) {
+        fc_zero_destination(uc, site, site->dest0, site->flags & TEAPOT_FC_DEST0_VECTOR);
+        fc_zero_destination(uc, site, site->dest1, site->flags & TEAPOT_FC_DEST1_VECTOR);
+    }
     /* The labels in dift_reg_tags are those before the replay of this load's
      * batch, which may also hold the replays of instructions in front of it.
      * They still read the destination's old label (mov rcx, rax; mov rax, [rax]),
@@ -433,6 +598,7 @@ static void fc_apply_site(struct fc_module *mod, const struct teapot_fc_site *si
 
     fc_write_back(uc, site);
     *pc = after;
+    return true;
 }
 
 /* A generated instruction completes alone: its destination reads 0 (on x64
@@ -509,10 +675,8 @@ bool teapot_fc_try(int sig, siginfo_t *info, void *context) {
         return false;
     struct fc_module *mod = NULL;
     const struct teapot_fc_site *site = fc_find_site(*pc, &mod);
-    if (site != NULL) {
-        fc_apply_site(mod, site, uc, pc);
-        return true;
-    }
+    if (site != NULL)
+        return fc_apply_site(mod, site, uc, pc);
     const struct teapot_fc_gen *gen = NULL;
     if (!fc_find_gen(*pc, &gen, &mod) || !fc_apply_gen(gen, uc))
         return false;
@@ -524,12 +688,13 @@ bool teapot_fc_try(int sig, siginfo_t *info, void *context) {
 /* Optional count report: TEAPOT_FC_COUNTS=1 makes the runtime print one
  * already-filtered line at exit. */
 static void teapot_fc_print_counts(void) {
-    fprintf(stderr, "[teapot], FC_COUNTS modules=%zu sites=%zu loads=%llu stores=%llu sigsegv=%llu gens=%llu\n",
+    fprintf(stderr, "[teapot], FC_COUNTS modules=%zu sites=%zu loads=%llu stores=%llu sigsegv=%llu gens=%llu uncopied=%llu\n",
             fc_module_count, fc_site_total,
             (unsigned long long)teapot_fc_continued_loads,
             (unsigned long long)teapot_fc_continued_stores,
             (unsigned long long)simulation_statistics.rollback_reason[ROLLBACK_SIGSEGV],
-            (unsigned long long)fc_continued_gens);
+            (unsigned long long)fc_continued_gens,
+            (unsigned long long)fc_uncopied);
 }
 
 void teapot_fc_register_counts(void) {

@@ -55,7 +55,7 @@
 
 struct teapot_fc_site {
     int32_t access_pc;  /* Relative to this field. */
-    int32_t after_pc;   /* End of the whole instrumented site. */
+    int32_t after_pc;   /* The end of the access instruction. */
     int32_t displacement;
     uint8_t kind, flags;
     uint8_t base, index, scale; /* Address computation; DIFT register ids. */
